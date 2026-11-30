@@ -733,6 +733,7 @@ func TestValidateAnswersRefusalPhrases(t *testing.T) {
 
 	refusals := []string{
 		"Не могу ответить на этот вопрос",
+		"не могу решить",
 		"невозможно решить",
 		"Невозможно определить",
 		"недостаточно данных",

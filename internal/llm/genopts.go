@@ -162,6 +162,17 @@ func genParamsRejected(status int, body []byte) bool {
 		return false
 	}
 	s := strings.ToLower(string(body))
+	// Переполнение контекста часто упоминает max_tokens («max_tokens would exceed
+	// context length»): это не повод отключать параметры генерации, лечится
+	// меньшим промптом, а не откатом reasoning_effort/max_tokens.
+	for _, n := range []string{
+		"context length", "maximum context", "too many tokens", "token limit",
+		"prompt is too long", "input is too long", "context_length_exceeded",
+	} {
+		if strings.Contains(s, n) {
+			return false
+		}
+	}
 	for _, n := range []string{
 		"reasoning", "thinking", "response_format", "json_object",
 		"temperature", "max_tokens", "max_completion_tokens",

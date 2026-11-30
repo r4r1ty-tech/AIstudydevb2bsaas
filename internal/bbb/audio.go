@@ -196,10 +196,11 @@ func (s *directSession) StartRecording(ctx context.Context, segPath string) (rec
 	return rec, nil
 }
 
-// EnsureAudio checks that the listen-only WebRTC stream is alive for RoleRecord
-// and reconnects to bbb-webrtc-sfu if needed.
+// EnsureAudio checks that the listen-only WebRTC stream is alive and reconnects
+// to bbb-webrtc-sfu if needed. Нужен и записи (звук), и присутствию: WebRTC-
+// подписка держит в BBB значок наушников у живого студента.
 func (s *directSession) EnsureAudio(ctx context.Context) bool {
-	if s == nil || s.req.Role != RoleRecord {
+	if s == nil || !s.req.Role.listenOnly() {
 		return true
 	}
 	s.mu.Lock()

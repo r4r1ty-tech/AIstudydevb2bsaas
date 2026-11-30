@@ -54,6 +54,12 @@ const (
 	RoleSlides
 )
 
+// listenOnly — нужен ли роли listen-only WebRTC. Записи он даёт звук,
+// присутствию — значок наушников в списке участников BBB.
+func (r Role) listenOnly() bool {
+	return r == RoleRecord || r == RolePresence
+}
+
 func (r Role) String() string {
 	switch r {
 	case RolePresence:

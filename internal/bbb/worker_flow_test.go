@@ -524,6 +524,61 @@ func TestAttachRecorderGuards(t *testing.T) {
 	}
 }
 
+// Рестарт сервиса посреди пары: сессия новая, но «Здравствуйте» уже было —
+// второй раз не здороваемся, факт живёт в БД.
+func TestGreetOnceAcrossWorkerRestart(t *testing.T) {
+	h := newWorkerHarness(t)
+	u := h.user(studentTG, "Иванов Иван")
+	l := h.lesson("Сети", "Практика", time.Minute)
+	url := h.link(l)
+	key := sessionKey(u.TelegramID, l.ID)
+	now := time.Now()
+
+	h.w.ensureIn(context.Background(), u, l, url, key, now, false)
+	if g, _ := h.s.counts(); g != 1 {
+		t.Fatalf("greeted = %d, want 1", g)
+	}
+	if n := len(h.events(model.EventGreet)); n != 1 {
+		t.Fatalf("greet events = %d, want 1", n)
+	}
+
+	// «Рестарт»: новый Worker с той же БД и новая сессия на ту же пару.
+	w2 := NewWorker(h.w.Cfg, h.st, time.UTC)
+	s2 := &fakeSess{room: true}
+	w2.Joiner = &fakeJoiner{sess: s2}
+	w2.ensureIn(context.Background(), u, l, url, key, now, false)
+	if g, _ := s2.counts(); g != 0 {
+		t.Fatalf("second worker greeted %d times, want 0", g)
+	}
+	if n := len(h.events(model.EventGreet)); n != 1 {
+		t.Fatalf("greet events after restart = %d, want 1", n)
+	}
+}
+
+// Старая БД: заход записан только событием join (EventGreet появился позже).
+// После деплоя на идущей паре второй раз не здороваемся.
+func TestGreetSkippedForLegacyJoinEvent(t *testing.T) {
+	h := newWorkerHarness(t)
+	u := h.user(studentTG, "Иванов Иван")
+	l := h.lesson("Сети", "Практика", time.Minute)
+	url := h.link(l)
+	key := sessionKey(u.TelegramID, l.ID)
+	if err := h.st.AddEvent(model.Event{
+		At: time.Now().Add(-time.Minute), Type: model.EventJoin,
+		TelegramID: u.TelegramID, LessonID: l.ID, Message: l.Discipline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.w.ensureIn(context.Background(), u, l, url, key, time.Now(), false)
+	if g, _ := h.s.counts(); g != 0 {
+		t.Fatalf("legacy join вызвал повторное приветствие: greeted = %d", g)
+	}
+	if n := len(h.events(model.EventGreet)); n != 0 {
+		t.Fatalf("greet events = %d, want 0", n)
+	}
+}
+
 // Пишущая сессия заходит до звонка: тишина до начала пары — не повод для алерта.
 func TestOnLevelNoSilenceAlertBeforeLessonStarts(t *testing.T) {
 	h := newWorkerHarness(t)

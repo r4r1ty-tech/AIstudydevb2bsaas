@@ -979,22 +979,31 @@ func (w *Worker) ensureIn(ctx context.Context, u model.User, lesson model.Lesson
 		logx.Warnf("bbb", "meet=%s lesson=%d: запись не стартовала %d раз — больше не пробую, пара без записи", meetKey, lesson.ID, maxRecFails)
 		notify.Admin(ctx, w.Cfg, fmt.Sprintf("«%s» %s: запись не стартовала %d раз подряд — больше не перезахожу, пара останется без записи и конспекта.", lesson.Discipline, lesson.SlotLabel(), maxRecFails))
 	}
+	// needGreet считаем до записи join: HasGreeted считает join признаком
+	// «уже заходил и здоровался», и только что записанный join заблокировал бы
+	// первое приветствие на новой паре.
+	needGreet := state == model.PresenceRoom && w.needGreet(u, lesson)
 	if err := w.Store.SetPresence(model.Presence{
 		TelegramID: u.TelegramID, LessonID: lesson.ID,
 		State: state, Message: "join", UpdatedAt: now,
 	}); err != nil {
 		logx.Errorf("bbb", "ensureIn: set presence key=%s: %v", key, err)
 	}
-	if err := w.Store.AddEvent(model.Event{
-		At: now, Type: model.EventJoin,
-		TelegramID: u.TelegramID, LessonID: lesson.ID, Message: lesson.Discipline,
-	}); err != nil {
-		logx.Errorf("bbb", "ensureIn: add event key=%s: %v", key, err)
+	// join — только посадка в комнату. В лобби заход ещё не состоялся:
+	// presence=PresenceLobby это фиксирует, а join заблокировал бы приветствие
+	// после выхода из лобби (HasGreeted считает join признаком приветствия).
+	if state == model.PresenceRoom {
+		if err := w.Store.AddEvent(model.Event{
+			At: now, Type: model.EventJoin,
+			TelegramID: u.TelegramID, LessonID: lesson.ID, Message: lesson.Discipline,
+		}); err != nil {
+			logx.Errorf("bbb", "ensureIn: add event key=%s: %v", key, err)
+		}
 	}
 	if state == model.PresenceLobby {
 		return
 	}
-	w.greet(ctx, sess)
+	w.greet(ctx, u, lesson, sess, needGreet)
 }
 
 // isBlocked: стоп «до JoinYes» после серии неудач или пауза бэкоффа до retryAt.
@@ -1139,17 +1148,26 @@ func (w *Worker) watchLobby(ctx context.Context, u model.User, lesson model.Less
 			return // уже в комнате, ничего не изменилось
 		}
 		logx.Infof("bbb", "lobby → комната: %s key=%s tg=%d, в лобби был %s", lessonTag(lesson), key, u.TelegramID, time.Since(since).Round(time.Second))
+		// Приветствие проверяем до записи join: в лобби join не писался,
+		// поэтому здесь HasGreeted видит только реальные greet/старые join.
+		needGreet := w.needGreet(u, lesson)
 		if err := w.Store.SetPresence(model.Presence{
 			TelegramID: u.TelegramID, LessonID: lesson.ID,
 			State: model.PresenceRoom, Message: "join", UpdatedAt: now,
 		}); err != nil {
 			logx.Errorf("bbb", "watchLobby: set presence key=%s: %v", key, err)
 		}
+		if err := w.Store.AddEvent(model.Event{
+			At: now, Type: model.EventJoin,
+			TelegramID: u.TelegramID, LessonID: lesson.ID, Message: lesson.Discipline,
+		}); err != nil {
+			logx.Errorf("bbb", "watchLobby: add join event key=%s: %v", key, err)
+		}
 		w.mu.Lock()
 		delete(w.lobbyAt, key)
 		delete(w.lobbyAlertAt, key)
 		w.mu.Unlock()
-		w.greet(ctx, sess)
+		w.greet(ctx, u, lesson, sess, needGreet)
 		return
 	}
 	w.handleLobbyWait(ctx, u, lesson, key, now, since, wasLobby)
@@ -1209,12 +1227,17 @@ const audioAlertAfter = 4
 
 // checkAudio: пишущая сессия в комнате должна быть в аудио — иначе пишем тишину.
 // Каждый тик короткая попытка подключить, через ~минуту — одно сообщение админу.
+// Присутствию (RolePresence) звук нужен для значка наушников: поднимаем тихо,
+// без записи и без алертов.
 func (w *Worker) checkAudio(ctx context.Context, lesson model.Lesson, key string, sess Session) {
-	if !w.isRecorderSession(key) {
-		return
-	}
 	ac, ok := sess.(AudioChecker)
 	if !ok {
+		return
+	}
+	if !w.isRecorderSession(key) {
+		if !ac.EnsureAudio(ctx) {
+			logx.Debugf("bbb", "checkAudio: key=%s presence listen-only не поднялся — повторю на следующем тике", key)
+		}
 		return
 	}
 	if ac.EnsureAudio(ctx) {
@@ -1486,12 +1509,43 @@ func splitKey(key string) (int64, int64) {
 	return a, b
 }
 
-func (w *Worker) greet(ctx context.Context, sess Session) {
-	if sess == nil {
+// greet — «Здравствуйте» ровно один раз за пару. Факт живёт в БД (событие
+// greet), а не только в памяти directSession: после рестарта сервиса или
+// перезахода посреди пары студенты не здороваются повторно. need вычисляет
+// вызывающий (needGreet) до записи события join — см. ensureIn/watchLobby.
+func (w *Worker) greet(ctx context.Context, u model.User, lesson model.Lesson, sess Session, need bool) {
+	if sess == nil || !need {
 		return
 	}
 	logx.Debugf("bbb", "greet: enter")
 	if err := sess.Greet(ctx); err != nil {
 		logx.Warnf("bbb", "hello: %v", err)
+		return
 	}
+	if w.Store == nil {
+		return
+	}
+	if err := w.Store.AddEvent(model.Event{
+		At: time.Now(), Type: model.EventGreet,
+		TelegramID: u.TelegramID, LessonID: lesson.ID, Message: lesson.Discipline,
+	}); err != nil {
+		logx.Errorf("bbb", "greet: сохранить факт tg=%d lesson=%d: %v", u.TelegramID, lesson.ID, err)
+	}
+}
+
+// needGreet — здороваться ли на этой паре: нет ни greet, ни join (посадки в
+// комнату). Сбой БД не блокирует приветствие — лучше поздороваться, чем молчать.
+func (w *Worker) needGreet(u model.User, lesson model.Lesson) bool {
+	if w.Store == nil {
+		return true
+	}
+	greeted, err := w.Store.HasGreeted(u.TelegramID, lesson.ID)
+	if err != nil {
+		logx.Warnf("bbb", "greet: проверка %s tg=%d: %v", lessonTag(lesson), u.TelegramID, err)
+		return true
+	}
+	if greeted {
+		logx.Debugf("bbb", "greet: %s tg=%d уже здоровался — пропускаю", lessonTag(lesson), u.TelegramID)
+	}
+	return !greeted
 }

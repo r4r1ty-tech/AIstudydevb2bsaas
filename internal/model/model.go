@@ -506,6 +506,7 @@ type Event struct {
 
 const (
 	EventJoin    = "join"
+	EventGreet   = "greet" // «Здравствуйте» отправлено: один раз за пару, переживает рестарт
 	EventLeave   = "leave"
 	EventLobby   = "lobby"
 	EventReparse = "reparse"

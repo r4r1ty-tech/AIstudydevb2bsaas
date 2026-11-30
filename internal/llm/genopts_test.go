@@ -134,6 +134,8 @@ func TestGenParamsRejected(t *testing.T) {
 		{"thinking не поддерживается", http.StatusBadRequest, `{"error":"thinking is not supported for this model"}`, true},
 		{"неконкретный 400", http.StatusBadRequest, `{"error":"bad request"}`, false},
 		{"превышение контекста", http.StatusBadRequest, `{"error":"context length exceeded: 9000 > 8192"}`, false},
+		{"контекст + max_tokens", http.StatusBadRequest, `{"error":"This model's maximum context length is 8192 tokens. However, your request has 9000 tokens (max_tokens=700). Please reduce the length of the messages."}`, false},
+		{"context_length_exceeded + temperature", http.StatusBadRequest, `{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"too many tokens, temperature is ignored"}}`, false},
 		{"битая картинка", http.StatusBadRequest, `{"error":"failed to decode image: invalid JPEG"}`, false},
 		{"401 — проблема ключа", http.StatusUnauthorized, `unknown reasoning field`, false},
 		{"500 — не повод откатывать параметры", http.StatusInternalServerError, `unknown field reasoning_effort`, false},

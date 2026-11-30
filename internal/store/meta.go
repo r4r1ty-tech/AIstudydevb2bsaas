@@ -153,6 +153,29 @@ func (s *Store) AddEvent(e model.Event) error {
 	return nil
 }
 
+// HasGreeted сообщает, здоровался ли уже этот студент на этой паре. Факт
+// хранится событием greet: после рестарта сервиса посреди пары бот не
+// здоровается второй раз. Событие join тоже считается признаком приветствия:
+// в старых БД (до появления EventGreet) заход в комнату записан только им, и
+// после деплоя на идущей паре повторное «Здравствуйте» недопустимо. Поэтому
+// join пишется лишь при посадке в комнату (см. ensureIn/watchLobby), а не в
+// лобби: иначе студент, вышедший из лобби, не поздоровался бы вовсе.
+func (s *Store) HasGreeted(telegramID, lessonID int64) (bool, error) {
+	logx.Debugf("store", "HasGreeted: enter telegram_id=%d lesson_id=%d", telegramID, lessonID)
+	var yes int
+	err := s.db.QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM events
+		 WHERE type IN (?, ?) AND telegram_id = ? AND lesson_id = ?)`,
+		model.EventGreet, model.EventJoin, telegramID, lessonID,
+	).Scan(&yes)
+	if err != nil {
+		logx.Errorf("store", "HasGreeted: telegram_id=%d lesson_id=%d: %v", telegramID, lessonID, err)
+		return false, fmt.Errorf("store: has greeted: %w", err)
+	}
+	logx.Debugf("store", "HasGreeted: out=%v", yes != 0)
+	return yes != 0, nil
+}
+
 func (s *Store) ListEvents(limit int) ([]model.Event, error) {
 	logx.Debugf("store", "ListEvents: enter limit=%d", limit)
 	if limit <= 0 {

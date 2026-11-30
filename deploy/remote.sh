@@ -213,6 +213,9 @@ rm -f /etc/systemd/system/ssau-bot.service
 systemctl daemon-reload
 # ssau-quiz.service не включаем: он включается вручную и не должен стартовать при ребуте/деплое.
 systemctl enable ssau.target ssau-tg.service ssau-rasp.service ssau-panel.service ssau-bbb.service
+# Снимаем старый симлинк ssau.target.wants/ssau-quiz.service, оставшийся от прошлых деплоев:
+# иначе quiz поднимется вместе с target при ребуте.
+systemctl disable ssau-quiz.service 2>/dev/null || true
 
 # PANEL_TUNNEL=0 в .env: панель за своим Caddy с сертификатом, cloudflared не нужен.
 tunnel_on=1

@@ -126,6 +126,7 @@ func (s *Store) migrate() error {
 			lesson_id INTEGER,
 			message TEXT
 		)`,
+		`CREATE INDEX IF NOT EXISTS idx_events_type_pair ON events(type, telegram_id, lesson_id)`,
 		`CREATE TABLE IF NOT EXISTS join_intents (
 			telegram_id INTEGER,
 			lesson_id INTEGER,

@@ -566,13 +566,14 @@ func (s *directSession) enterWithToken(ctx context.Context, finalURL *url.URL, t
 	if err := s.connectDDP(ctx); err != nil {
 		return err
 	}
-	if s.req.Role == RoleRecord {
-		// Kick off listen-only audio right away; failures are retried by EnsureAudio.
+	if s.req.Role.listenOnly() {
+		// Listen-only нужен и записи, и присутствию (значок наушников в BBB).
+		// Сбой не ломает вход: сессия остаётся в комнате, повтор — на тиках.
 		audioStart := time.Now()
 		if !s.EnsureAudio(ctx) {
-			logx.Warnf("bbb", "webrtc: listen-only за %s не поднялся — отложен, повторю на тиках", time.Since(audioStart).Round(time.Millisecond))
+			logx.Warnf("bbb", "webrtc: listen-only за %s не поднялся (роль=%s) — отложен, повторю на тиках", time.Since(audioStart).Round(time.Millisecond), s.req.Role)
 		} else {
-			logx.Infof("bbb", "webrtc: listen-only поднят за %s (роль=record)", time.Since(audioStart).Round(time.Millisecond))
+			logx.Infof("bbb", "webrtc: listen-only поднят за %s (роль=%s)", time.Since(audioStart).Round(time.Millisecond), s.req.Role)
 		}
 	}
 	return nil
@@ -1506,12 +1507,16 @@ func (s *directSession) Greet(ctx context.Context) error {
 		return nil
 	}
 	room := s.inRoom && !s.inLobby
+	if !room {
+		s.mu.Unlock()
+		return nil
+	}
+	// Флаг ставим до сетевой отправки: параллельный вызов Greet не должен
+	// отправить второе «Здравствуйте». Ошибка отправки откатывает флаг.
+	s.greeted = true
 	chatID := s.chatID
 	enter := s.enter
 	s.mu.Unlock()
-	if !room {
-		return nil
-	}
 
 	corrID := fmt.Sprintf("%s-%d", enter.InternalUserID, time.Now().UnixMilli())
 	addedCh := make(chan struct{})
@@ -1540,6 +1545,9 @@ func (s *directSession) Greet(ctx context.Context) error {
 		},
 	})
 	if err != nil {
+		s.mu.Lock()
+		s.greeted = false
+		s.mu.Unlock()
 		return fmt.Errorf("directSession.Greet: %w", err)
 	}
 	select {
@@ -1548,9 +1556,6 @@ func (s *directSession) Greet(ctx context.Context) error {
 	case <-cctx.Done():
 	}
 
-	s.mu.Lock()
-	s.greeted = true
-	s.mu.Unlock()
 	logx.Infof("bbb", "greeted direct user=%s", enter.InternalUserID)
 	return nil
 }
