@@ -676,7 +676,9 @@ func (s *Syncer) processQuizErr(ctx context.Context, acc model.Account, c *moodl
 	saveRun()
 	info, ierr := c.InspectQuiz(ctx, it.CMID)
 	if errors.Is(ierr, moodle.ErrUnauthorized) {
-		return false, err
+		// Сессия протухла уже после завершения попытки: ошибку надо вернуть наверх,
+		// иначе withSession не перелогинится, а отчёт о неполной оценке потеряется.
+		return false, ierr
 	}
 	if ierr != nil {
 		logx.Warnf("uni", "quiz %s: попытки и метод оценивания не прочитаны: %v", tag, ierr)
@@ -966,15 +968,24 @@ func (s *Syncer) retryWrongSlots(
 ) (map[int]moodle.QuizAnswer, error) {
 	want := make(map[int]bool, len(wrong))
 	opts.Feedback = make(map[int]string, len(wrong))
+	opts.Rejected = make(map[int]string, len(wrong))
 	for _, slot := range wrong {
 		want[slot] = true
 		opts.Feedback[slot] = "Moodle отметил его неверным"
 	}
 	var qs []moodle.QuizQuestion
 	for _, q := range page.Questions {
-		if want[q.Slot] {
-			qs = append(qs, q)
+		if !want[q.Slot] {
+			continue
 		}
+		// Отклонённый ответ передаём модели как заведомо неверный: иначе она
+		// повторит его, и проверка пойдёт по кругу.
+		if a, ok := answers[q.Slot]; ok {
+			if txt := strings.TrimSpace(formatAnswerText(q, a)); txt != "" {
+				opts.Rejected[q.Slot] = txt
+			}
+		}
+		qs = append(qs, q)
 	}
 	if len(qs) == 0 {
 		return answers, fmt.Errorf("на странице нет вопросов слотов %v", wrong)
@@ -987,7 +998,7 @@ func (s *Syncer) retryWrongSlots(
 		answers[slot] = a
 	}
 	if len(fixed) == 0 {
-		return answers, fmt.Errorf("ИИ не дал новых ответов")
+		return answers, errors.New("ИИ не дал новых ответов")
 	}
 	return answers, nil
 }

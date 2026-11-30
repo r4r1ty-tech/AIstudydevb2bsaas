@@ -648,15 +648,15 @@ func TestNotesPromptsMCP(t *testing.T) {
 		if len(res.Messages) == 0 {
 			t.Fatalf("%s: пустой ответ", tc.name)
 		}
-		text := ""
+		var text strings.Builder
 		for _, msg := range res.Messages {
 			if content, ok := msg.Content.(*mcp.TextContent); ok {
-				text += content.Text
+				text.WriteString(content.Text)
 			}
 		}
 		for _, needle := range tc.want {
-			if !strings.Contains(text, needle) {
-				t.Fatalf("%s: в промпте нет %q:\n%s", tc.name, needle, text)
+			if !strings.Contains(text.String(), needle) {
+				t.Fatalf("%s: в промпте нет %q:\n%s", tc.name, needle, text.String())
 			}
 		}
 	}

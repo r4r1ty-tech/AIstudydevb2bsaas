@@ -99,7 +99,7 @@ func (c *Client) FetchFileLimited(ctx context.Context, rawURL string, maxBytes i
 	}
 
 	logURL := websess.MaskURL(req.URL)
-	resp, data, err := c.s.DoWithLimit(req, maxBytes, check)
+	resp, data, err := c.s.DoWithLimit(req, maxBytes, check) //nolint:bodyclose // тело читает и закрывает DoWithLimit
 	if err != nil {
 		if errors.Is(err, ErrUnauthorized) {
 			c.setSesskey("")

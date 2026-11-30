@@ -3,8 +3,10 @@ package bbb
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -182,6 +184,14 @@ func (d *DirectJoiner) Join(ctx context.Context, req JoinReq) (Session, error) {
 			return sess, nil
 		}
 		lastErr = err
+		if isBBBReject(err) {
+			// Прокси доставил запрос до BBB, отказ пришёл от самой комнаты (guestDeny и т.п.):
+			// не помечаем прокси мёртвым и не тратим остальные слоты впустую.
+			slot.OK()
+			logx.Warnf("bbb", "join: отказ комнаты через %s за %s (прокси жив): %v",
+				proxy, time.Since(attemptStart).Round(time.Millisecond), err)
+			return nil, err
+		}
 		slot.Fail()
 		logx.Warnf("bbb", "join: попытка %d/%d через %s не удалась за %s: %v",
 			attempt, attempts, proxy, time.Since(attemptStart).Round(time.Millisecond), err)
@@ -189,6 +199,22 @@ func (d *DirectJoiner) Join(ctx context.Context, req JoinReq) (Session, error) {
 	logx.Errorf("bbb", "join: не вошёл за %s, попыток %d, гость=%q url=%s: %v",
 		time.Since(started).Round(time.Millisecond), attempts, req.FIO, redactURL(req.URL), lastErr)
 	return nil, lastErr
+}
+
+// bbbRejectError — логический отказ самой комнаты BBB (guestDeny и т.п.),
+// при котором транспорт и прокси отработали нормально.
+type bbbRejectError struct {
+	msg string
+}
+
+func (e *bbbRejectError) Error() string { return e.msg }
+
+func isBBBReject(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rej *bbbRejectError
+	return errors.As(err, &rej)
 }
 
 func slotRedacted(slot *proxyrelay.Slot) string {
@@ -276,6 +302,7 @@ type directSession struct {
 	inLobby      bool
 	inRoom       bool
 	waitGreen    bool // waiting on Greenlight before BBB sessionToken exists
+	guestWaitAPI bool // BBB 2.6+ /html5client/guestWait: poll /bigbluebutton/api/guestWait
 	sessionToken string
 	baseURL      string
 	wsHost       string
@@ -390,6 +417,10 @@ func (s *directSession) stepEnter(ctx context.Context) error {
 			body = body2
 			logx.Infof("bbb", "stepEnter: форма отправлена за %s HTTP %d url=%s", time.Since(postStart).Round(time.Millisecond), resp2.StatusCode, redactURL(curURL.String()))
 			if tok := curURL.Query().Get("sessionToken"); tok != "" {
+				if strings.Contains(curURL.Path, "guestWait") {
+					s.setGuestWaitLobby(curURL, tok)
+					return nil
+				}
 				return s.enterWithToken(ctx, curURL, tok)
 			}
 		} else {
@@ -502,12 +533,12 @@ func (s *directSession) enterWithToken(ctx context.Context, finalURL *url.URL, t
 			msg = "returncode=" + er.ReturnCode
 		}
 		logx.Warnf("bbb", "enter: BBB не пустил: %s", msg)
-		return fmt.Errorf("bbb enter: %s", msg)
+		return &bbbRejectError{msg: "bbb enter: " + msg}
 	}
 	switch strings.ToUpper(er.GuestStatus) {
 	case "DENY":
 		logx.Warnf("bbb", "enter: модератор отклонил вход гостя=%q", s.req.FIO)
-		return fmt.Errorf("модератор отклонил вход")
+		return &bbbRejectError{msg: "модератор отклонил вход"}
 	case "WAIT":
 		s.mu.Lock()
 		s.inLobby = true
@@ -563,9 +594,44 @@ func (s *directSession) RTPPackets() uint64 {
 	return s.audioSess.rtpPackets.Load()
 }
 
+func (s *directSession) setGuestWaitLobby(curURL *url.URL, token string) {
+	base := fmt.Sprintf("%s://%s", curURL.Scheme, curURL.Host)
+	s.mu.Lock()
+	s.inLobby = true
+	s.inRoom = false
+	s.waitGreen = false
+	s.guestWaitAPI = true
+	s.sessionToken = token
+	s.baseURL = base
+	s.wsHost = curURL.Host
+	s.finalURL = curURL
+	s.mu.Unlock()
+	logx.Infof("bbb", "stepEnter: guestWait — в лобби, жду одобрения модератора гость=%q", s.req.FIO)
+}
+
+func (s *directSession) fetchGuestWait(ctx context.Context, base, token string) (enterInfo, error) {
+	u := base + "/bigbluebutton/api/guestWait?sessionToken=" + url.QueryEscape(token) + "&redirect=false"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return enterInfo{}, err
+	}
+	resp, raw, err := s.httpDo(ctx, req) //nolint:bodyclose // тело читает и закрывает httpDo
+	if err != nil {
+		return enterInfo{}, fmt.Errorf("guestWait: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		return enterInfo{}, fmt.Errorf("guestWait http %d", resp.StatusCode)
+	}
+	var env enterEnvelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return enterInfo{}, fmt.Errorf("guestWait decode: %w", err)
+	}
+	return env.Response, nil
+}
+
 func (s *directSession) fetchEnter(ctx context.Context, base, token string) (enterInfo, error) {
 	u := base + "/bigbluebutton/api/enter?sessionToken=" + url.QueryEscape(token)
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return enterInfo{}, err
 	}
@@ -814,6 +880,23 @@ func (s *directSession) dialWebSocket(ctx context.Context, wsURL, origin, cookie
 	return wsConn, nil
 }
 
+const sockJSAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+// sockJSPath генерирует уникальный путь /html5client/sockjs/<3-цифры>/<8-символов>/websocket
+// для каждой сессии, как делает браузерный sockjs-client.
+func sockJSPath() string {
+	var buf [10]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "/html5client/sockjs/123/abcdefgh/websocket"
+	}
+	serverID := (int(buf[0])<<8 | int(buf[1])) % 1000
+	var sess [8]byte
+	for i := range sess {
+		sess[i] = sockJSAlphabet[int(buf[2+i])%len(sockJSAlphabet)]
+	}
+	return fmt.Sprintf("/html5client/sockjs/%03d/%s/websocket", serverID, string(sess[:]))
+}
+
 func (s *directSession) connectDDP(ctx context.Context) error {
 	s.mu.Lock()
 	scheme := "wss"
@@ -826,7 +909,7 @@ func (s *directSession) connectDDP(ctx context.Context) error {
 	enter := s.enter
 	s.mu.Unlock()
 
-	wsURL := fmt.Sprintf("%s://%s/html5client/sockjs/123/abcdefgh/websocket", scheme, host)
+	wsURL := fmt.Sprintf("%s://%s%s", scheme, host, sockJSPath())
 	cookie := s.cookieHeaderFor(finalURL)
 	logx.Debugf("bbb", "connectDDP: гость=%q роль=%s host=%s base=%s cookie_len=%d", s.req.FIO, s.req.Role, host, base, len(cookie))
 	dialStart := time.Now()
@@ -1278,6 +1361,7 @@ func (s *directSession) advanceLobby(ctx context.Context) error {
 	s.mu.Lock()
 	lobby := s.inLobby
 	waitGreen := s.waitGreen
+	guestWaitAPI := s.guestWaitAPI
 	base := s.baseURL
 	tok := s.sessionToken
 	finalURL := s.finalURL
@@ -1292,6 +1376,27 @@ func (s *directSession) advanceLobby(ctx context.Context) error {
 	}
 	if tok == "" || base == "" {
 		return nil
+	}
+	if guestWaitAPI {
+		er, err := s.fetchGuestWait(ctx, base, tok)
+		if err != nil {
+			logx.Warnf("bbb", "lobby: guestWait-опрос гость=%q не удался: %v", s.req.FIO, err)
+			return err
+		}
+		mk := strings.ToLower(strings.TrimSpace(er.MessageKey))
+		if mk == "guestwait" || strings.EqualFold(er.GuestStatus, "WAIT") {
+			logx.Debugf("bbb", "lobby: guestWait, модератор ещё не пустил гостя=%q", s.req.FIO)
+			return nil
+		}
+		if mk == "guestdeny" || strings.EqualFold(er.GuestStatus, "DENY") || er.ReturnCode != "SUCCESS" {
+			logx.Warnf("bbb", "lobby: модератор отклонил вход гостя=%q (returncode=%s messageKey=%s)", s.req.FIO, er.ReturnCode, er.MessageKey)
+			return &bbbRejectError{msg: "модератор отклонил вход"}
+		}
+		logx.Infof("bbb", "lobby: guestWait одобрен (messageKey=%s) гость=%q — захожу в комнату", er.MessageKey, s.req.FIO)
+		s.mu.Lock()
+		s.guestWaitAPI = false
+		s.mu.Unlock()
+		return s.enterWithToken(ctx, finalURL, tok)
 	}
 	er, err := s.fetchEnter(ctx, base, tok)
 	if err != nil {

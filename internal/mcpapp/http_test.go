@@ -70,7 +70,7 @@ func doRPC(t *testing.T, base, token string, payload any, headers map[string]str
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestHTTPHandlerBearerAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	healthBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestHTTPHandlerBearerAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("неизвестный путь: код %d, want 404", resp.StatusCode)
 	}
@@ -312,7 +312,7 @@ func TestHTTPHandlerOriginAndRebinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			_, _ = io.Copy(io.Discard, resp.Body)
 			if resp.StatusCode != tc.want {
 				t.Fatalf("код %d, want %d", resp.StatusCode, tc.want)
@@ -364,7 +364,7 @@ func doRaw(t *testing.T, method, url string, body []byte, headers [][2]string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -477,7 +477,7 @@ func TestHTTPHandlerToolsOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 
 	if got := cs.InitializeResult().ProtocolVersion; got != "2026-07-28" {
 		t.Fatalf("protocolVersion = %q, want 2026-07-28", got)

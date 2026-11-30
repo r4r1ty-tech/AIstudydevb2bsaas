@@ -170,7 +170,7 @@ func (s *Session) DoWithLimit(req *http.Request, maxBytes int64, checkURL func(*
 		logx.Warnf(comp, "%s %s → ошибка за %s: %v", req.Method, MaskURL(req.URL), time.Since(start).Round(time.Millisecond), err)
 		return nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.ContentLength > maxBytes {
 		logx.Warnf(comp, "%s %s → тело %dБ больше потолка %dБ", req.Method, MaskURL(req.URL), resp.ContentLength, maxBytes)
 		return resp, nil, fmt.Errorf("%w: %d > %d", ErrBodyTooLarge, resp.ContentLength, maxBytes)

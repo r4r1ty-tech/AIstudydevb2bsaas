@@ -160,7 +160,7 @@ func (r *runner) connect(ctx context.Context) error {
 	var transport mcp.Transport
 	switch r.cfg.Transport {
 	case "stdio":
-		cmd := exec.Command(r.cfg.Server)
+		cmd := exec.CommandContext(ctx, r.cfg.Server) //nolint:gosec // путь к бинарнику сервера задаёт оператор запуска evals, не внешние данные
 		cmd.Stderr = os.Stderr
 		transport = &mcp.CommandTransport{Command: cmd}
 	case "http":

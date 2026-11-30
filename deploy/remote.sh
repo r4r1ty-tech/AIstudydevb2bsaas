@@ -211,7 +211,8 @@ systemctl disable --now ssau-bot.service 2>/dev/null || true
 rm -f /etc/systemd/system/ssau-bot.service
 
 systemctl daemon-reload
-systemctl enable ssau.target ssau-tg.service ssau-rasp.service ssau-quiz.service ssau-panel.service ssau-bbb.service
+# ssau-quiz.service не включаем: он включается вручную и не должен стартовать при ребуте/деплое.
+systemctl enable ssau.target ssau-tg.service ssau-rasp.service ssau-panel.service ssau-bbb.service
 
 # PANEL_TUNNEL=0 в .env: панель за своим Caddy с сертификатом, cloudflared не нужен.
 tunnel_on=1
@@ -259,19 +260,27 @@ if systemctl is-active --quiet ssau-bbb.service; then
   bbb_was_active=1
 fi
 
+quiz_was_active=0
+if systemctl is-active --quiet ssau-quiz.service; then
+  quiz_was_active=1
+fi
+
 systemctl restart ssau-tg.service ssau-rasp.service ssau-panel.service
-# ssau-quiz перезапускаем только при новом бинарнике; если сервиса ещё нет в работе (первая установка) — стартуем.
-if [[ "$quiz_changed" -eq 1 ]]; then
+# ssau-quiz сами не запускаем: он включается вручную. Рестарт — только если был активен и бинарник изменился.
+if [[ "$quiz_was_active" -eq 1 && "$quiz_changed" -eq 1 ]]; then
   systemctl restart ssau-quiz.service
-elif ! systemctl is-active --quiet ssau-quiz.service; then
-  systemctl start ssau-quiz.service
 fi
 [[ $tunnel_on -eq 0 ]] || systemctl restart ssau-tunnel.service
 if [[ "$bbb_was_active" -eq 1 ]]; then
   systemctl restart ssau-bbb.service
 fi
 sleep 1
-systemctl --no-pager --full status ssau-tg.service ssau-rasp.service ssau-quiz.service ssau-panel.service || true
+systemctl --no-pager --full status ssau-tg.service ssau-rasp.service ssau-panel.service || true
+if [[ "$quiz_was_active" -eq 1 ]]; then
+  systemctl --no-pager --full status ssau-quiz.service || true
+else
+  echo "ssau-quiz был выключен — бинарник обновил, сервис не стартовал"
+fi
 if [[ "$bbb_was_active" -eq 1 ]]; then
   systemctl --no-pager --full status ssau-bbb.service || true
 else

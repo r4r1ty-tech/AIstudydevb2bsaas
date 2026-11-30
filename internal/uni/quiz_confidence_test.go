@@ -65,6 +65,22 @@ func TestConsensusLowConfidenceDoesNotWin(t *testing.T) {
 	}
 }
 
+// QUIZ_CONFIDENCE_MIN=0 — явное отключение проверки уверенности: низкая
+// уверенность не мешает консенсусу, решают только голоса.
+func TestConfidenceMinZeroDisablesCheck(t *testing.T) {
+	sy := confSyncer(66, 0)
+	if got := sy.confidenceMin(); got != 0 {
+		t.Fatalf("QUIZ_CONFIDENCE_MIN=0 должен отключать проверку, получили %v", got)
+	}
+	q := moodle.QuizQuestion{Slot: 1, QType: "truefalse"}
+	v := voteWithAnswer(3, 2, 0.2)
+	winners := map[int]consensusWinner{}
+	sy.resolveConsensus([]moodle.QuizQuestion{q}, map[int]*consensusVote{1: v}, winners, 3)
+	if _, ok := winners[1]; !ok {
+		t.Fatal("при QUIZ_CONFIDENCE_MIN=0 низкая уверенность не должна мешать консенсусу")
+	}
+}
+
 func TestConsensusUnanimousBeatsConfidenceFloor(t *testing.T) {
 	q := moodle.QuizQuestion{Slot: 1, QType: "truefalse"}
 	v := voteWithAnswer(2, 2, 0.1)

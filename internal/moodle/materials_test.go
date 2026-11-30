@@ -487,7 +487,7 @@ func newMaterialsServer(t *testing.T) *materialsServer {
 	t.Helper()
 	s := &materialsServer{}
 	mux := http.NewServeMux()
-	base := func() string { return s.Server.URL + "/moodle" }
+	base := func() string { return s.URL + "/moodle" }
 
 	mux.HandleFunc("/moodle/course/view.php", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

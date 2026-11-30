@@ -105,6 +105,7 @@ type Config struct {
 	QuizConsensusShare int
 	// QuizConfidenceMin — минимальная уверенность модели в ответе, чтобы считать
 	// его принятым без единогласия (QUIZ_CONFIDENCE_MIN, по умолчанию 0.5).
+	// Явный 0 — проверку уверенности выключить: решают только голоса.
 	QuizConfidenceMin float64
 }
 

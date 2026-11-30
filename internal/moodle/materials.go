@@ -511,7 +511,7 @@ func ParseURL(doc *goquery.Document) URLContent {
 // URLContent открывает страницу внешней ссылки. Редиректы не выполняются:
 // на внешний сайт не уходят ни куки Moodle, ни запрос вообще.
 func (c *Client) URLContent(ctx context.Context, cmid int64) (URLContent, error) {
-	resp, body, err := c.getNoRedirect(ctx, fmt.Sprintf("/mod/url/view.php?id=%d", cmid))
+	resp, body, err := c.getNoRedirect(ctx, fmt.Sprintf("/mod/url/view.php?id=%d", cmid)) //nolint:bodyclose // тело читает и закрывает getNoRedirect
 	if err != nil {
 		return URLContent{}, err
 	}
@@ -594,7 +594,7 @@ func (c *Client) getNoRedirect(ctx context.Context, path string) (*http.Response
 	if err != nil {
 		return nil, nil, fmt.Errorf("moodle: GET %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMaterialPage))
 	if err != nil {
 		return resp, nil, fmt.Errorf("moodle: GET %s: read: %w", path, err)

@@ -458,9 +458,9 @@ func TestBuildCachesAllStagesEndToEnd(t *testing.T) {
 		}
 	}))
 
-	oldURL := llm.OpenCodeURL
-	llm.OpenCodeURL = api.URL
-	t.Cleanup(func() { llm.OpenCodeURL = oldURL })
+	oldURL := llm.OpenCodeGoURL
+	llm.OpenCodeGoURL = api.URL
+	t.Cleanup(func() { llm.OpenCodeGoURL = oldURL })
 
 	root := t.TempDir()
 	p := model.LecturePack{Discipline: "Алгоритмы", Number: 5, Dir: "Алгоритмы/лекция-5"}
@@ -476,7 +476,7 @@ func TestBuildCachesAllStagesEndToEnd(t *testing.T) {
 
 	cfg := &config.Config{
 		FishStudioAPIKey: "test-key", FishStudioAPIURL: api.URL,
-		OpenCodeAPIKey: "test-key",
+		OpenCodeGoAPIKey: "test-key",
 	}
 
 	// 1. Первый запуск Build: создаёт transcript.txt, notes.md, notes.pdf и .build_cache.json
@@ -802,9 +802,9 @@ func TestBuildAtomicWritesLeaveNoTempFiles(t *testing.T) {
 	}))
 	defer api.Close()
 
-	oldURL := llm.OpenCodeURL
-	llm.OpenCodeURL = api.URL
-	t.Cleanup(func() { llm.OpenCodeURL = oldURL })
+	oldURL := llm.OpenCodeGoURL
+	llm.OpenCodeGoURL = api.URL
+	t.Cleanup(func() { llm.OpenCodeGoURL = oldURL })
 
 	root := t.TempDir()
 	p := model.LecturePack{Discipline: "Распределённые системы", Number: 4, Dir: "pack-atomic"}
@@ -823,7 +823,7 @@ func TestBuildAtomicWritesLeaveNoTempFiles(t *testing.T) {
 	cfg := &config.Config{
 		FishStudioAPIKey: "test-key", FishStudioAPIURL: api.URL,
 		GrokAPIKey: "test-key", GrokAPIURL: api.URL,
-		OpenCodeAPIKey: "test-key",
+		OpenCodeGoAPIKey: "test-key",
 	}
 	if err := Build(context.Background(), cfg, root, p); err != nil {
 		t.Fatalf("Build: %v", err)

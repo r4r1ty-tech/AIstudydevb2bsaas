@@ -1,6 +1,9 @@
 package quizsolver
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Условия взяты дословно из реальных тестов Moodle (тема Adaptable).
 const (
@@ -63,6 +66,24 @@ func TestSolveHuffmanTrace(t *testing.T) {
 func TestSolveIgnoresOrdinaryQuestion(t *testing.T) {
 	if _, ok := Solve("Что такое пиксель? Выберите один ответ: a. точка b. формат"); ok {
 		t.Fatal("решатель взялся за обычный теоретический вопрос")
+	}
+}
+
+func TestSolveLZ77EncodeWithTaskPrefix(t *testing.T) {
+	// Реальные условия Moodle иногда начинаются с «Задание 1:»: двоеточий
+	// несколько, а данные стоят после последнего — перед ними инструкция.
+	q := "Задание 1: Сжать сообщение методом LZ77: СКЛАД_КЛАД_КЛАДЕЗЬ Размер словаря - 10 символов, размер буфера - 6 символов. Запишите ответ заглавными русскими буквами и цифрами без пробелов между кодами."
+	body, ok := payload(q)
+	if !ok || !strings.HasPrefix(body, "СКЛАД_КЛАД_КЛАДЕЗЬ") {
+		t.Fatalf("payload = %q (ok=%t), ожидали данные после последнего двоеточия", body, ok)
+	}
+	res, ok := Solve(q)
+	if !ok {
+		t.Fatal("решатель не взял условие с префиксом «Задание 1:»")
+	}
+	msg, ok := DecodeLZ77(res.Answer, 10, 6)
+	if !ok || msg != "СКЛАД_КЛАД_КЛАДЕЗЬ" {
+		t.Fatalf("обратное декодирование %q дало %q (ok=%t)", res.Answer, msg, ok)
 	}
 }
 

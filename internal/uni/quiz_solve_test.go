@@ -3,6 +3,7 @@ package uni
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/r4r1ty-tech/AIstudydevb2bsaas/internal/config"
 	"github.com/r4r1ty-tech/AIstudydevb2bsaas/internal/model"
+	"github.com/r4r1ty-tech/AIstudydevb2bsaas/internal/moodle"
 	"github.com/r4r1ty-tech/AIstudydevb2bsaas/internal/quizlog"
 	"github.com/r4r1ty-tech/AIstudydevb2bsaas/internal/store"
 )
@@ -581,5 +583,181 @@ func TestQuizSubmitErrorKeepsAttemptOpen(t *testing.T) {
 	all := strings.Join(*sent, "\n")
 	if !strings.Contains(all, "Проблема с тестом") || !strings.Contains(all, "не сохранились") {
 		t.Fatalf("нет внятного сообщения: %s", all)
+	}
+}
+
+const fakePartialReviewHTML = `<!DOCTYPE html>
+<html>
+<head><title>Обзор</title></head>
+<body>
+<script>M.cfg = {"sesskey":"SK_UNI_TEST"};</script>
+<table class="generaltable quizreviewsummary">
+  <tbody>
+    <tr><th>Состояние</th><td>Завершены</td></tr>
+    <tr><th>Оценка</th><td>2,00 из 5,00 (40%)</td></tr>
+  </tbody>
+</table>
+<div id="feedback">Неплохо</div>
+</body>
+</html>`
+
+// Сессия протухла при повторном InspectQuiz уже после FinishAttempt: ошибка
+// не должна теряться (раньше возвращался nil), иначе withSession не перелогинится,
+// а отчёт о неполной оценке молча пропадёт.
+func TestQuizPartialGradeUnauthorizedKeepsError(t *testing.T) {
+	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answers\":[{\"slot\":1,\"choice\":\"0\"},{\"slot\":2,\"text\":\"бит\"}]}"}}]}`))
+	}))
+	defer llmSrv.Close()
+
+	var moodleSrv *httptest.Server
+	var viewCalls int
+	mux := http.NewServeMux()
+	page := func(tpl string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(strings.ReplaceAll(tpl, "BASE", moodleSrv.URL)))
+		}
+	}
+	mux.HandleFunc("/mod/quiz/view.php", func(w http.ResponseWriter, r *http.Request) {
+		viewCalls++
+		if viewCalls > 1 {
+			// Вторая проверка теста — уже с протухшей сессией.
+			http.Redirect(w, r, moodleSrv.URL+"/login/index.php", http.StatusSeeOther)
+			return
+		}
+		page(fakeQuizViewHTML)(w, r)
+	})
+	mux.HandleFunc("/login/index.php", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<html><body><form id="login"></form></body></html>`))
+	})
+	mux.HandleFunc("/mod/quiz/startattempt.php", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, moodleSrv.URL+"/mod/quiz/attempt.php?attempt=555&cmid=777", http.StatusSeeOther)
+	})
+	mux.HandleFunc("/mod/quiz/attempt.php", page(fakeAttemptHTML))
+	mux.HandleFunc("/mod/quiz/summary.php", page(fakeSummaryHTML))
+	mux.HandleFunc("/mod/quiz/review.php", page(fakePartialReviewHTML))
+	mux.HandleFunc("/mod/quiz/processattempt.php", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
+			http.Redirect(w, r, moodleSrv.URL+"/mod/quiz/summary.php?attempt=555&cmid=777", http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, moodleSrv.URL+"/mod/quiz/review.php?attempt=555&cmid=777", http.StatusSeeOther)
+	})
+	moodleSrv = httptest.NewServer(mux)
+	defer moodleSrv.Close()
+
+	f := newFake(t)
+	sy, st, _ := setup(t, f)
+	sy.MoodleBase = moodleSrv.URL
+	sy.Cfg = &config.Config{
+		LLMAPIKey: "k", LLMAPIURL: llmSrv.URL, LLMModel: "m", AdminID: 10,
+		RecordingsDir: t.TempDir(),
+	}
+	addAccount(t, sy, 10, model.AccountMoodle, "student", "pass")
+	acc, err := st.GetAccount(10, model.AccountMoodle)
+	if err != nil || acc == nil {
+		t.Fatalf("get account: %v", err)
+	}
+	item := model.MoodleItem{
+		CMID: 777, CourseID: 1862, Course: "Теория информации", Kind: model.MoodleQuiz,
+		Title: "Тест", Status: model.MoodleTodo, URL: moodleSrv.URL + "/mod/quiz/view.php?id=777",
+	}
+	cli, err := sy.moodleClient()
+	if err != nil {
+		t.Fatalf("moodleClient: %v", err)
+	}
+
+	solved, perr := sy.processQuizErr(context.Background(), *acc, cli, item, false)
+	if solved {
+		t.Fatal("неполная оценка не может считаться решённым тестом")
+	}
+	if !errors.Is(perr, moodle.ErrUnauthorized) {
+		t.Fatalf("ошибка сессии потеряна: solved=%v err=%v", solved, perr)
+	}
+	if viewCalls != 2 {
+		t.Fatalf("страница теста запрошена %d раз, ждали 2", viewCalls)
+	}
+}
+
+// Повтор слота по вердикту Moodle не должен брать ответ из базы или расчётом:
+// иначе тот же неверный ответ вернётся по кругу. Отклонённый ответ уходит в промпт.
+func TestSolvePageRetrySkipsBaseAndSolver(t *testing.T) {
+	const lzQuestion = "Декодировать сообщение, сжатое алгоритмом LZ78: [0к] [0о] [0с] [0т] [0ь] [0_] [1о] [3а] [6о] [8_] [2к] [0о] Словарь - 10 символов. Запишите ответ строчными русскими буквами."
+	q := moodle.QuizQuestion{Slot: 1, QType: "shortanswer", Text: lzQuestion, InputName: "q1:1_answer"}
+
+	ai := newFakeAISeq(t, `{"answers":[{"slot":1,"text":"ответ ии"}]}`)
+	db, err := setupStore(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveVerifiedAnswer(store.VerifiedAnswer{
+		QHash: quizQuestionHash(q), QType: q.QType, QuestionText: q.Text,
+		AnswerJSON: `{"text":"ответ из базы"}`, SourceTG: 1, CMID: 777,
+	}); err != nil {
+		t.Fatalf("save verified answer: %v", err)
+	}
+	sy, chain := aiSyncer(t, db, ai)
+
+	answers, _, pl, err := sy.solvePageWithOpts(context.Background(), quizTag{TG: 1, CMID: 777}, nil, nil, chain,
+		"Курс", "", []moodle.QuizQuestion{q}, solvePageOpts{
+			Feedback: map[int]string{1: "Moodle отметил его неверным"},
+			Rejected: map[int]string{1: "неверный ответ"},
+		})
+	if err != nil {
+		t.Fatalf("solvePageWithOpts: %v", err)
+	}
+	if n := ai.calls.Load(); n != 1 {
+		t.Fatalf("запросов к ИИ = %d, ожидали 1 (кэш базы и расчёт должны быть пропущены)", n)
+	}
+	if got := answers[1].Text; got != "ответ ии" {
+		t.Fatalf("ответ = %q, ожидали ответ модели, а не из базы/расчёта", got)
+	}
+	for _, note := range pl.Notes {
+		if strings.Contains(note, "решён расчётом") {
+			t.Fatalf("слот посчитан расчётом при повторе: %q", note)
+		}
+	}
+	prompt := ai.prompts()
+	if !strings.Contains(prompt, "неверно, такой ответ не предлагай: неверный ответ") {
+		t.Fatalf("в промпте нет отклонённого Moodle ответа:\n%s", prompt)
+	}
+}
+
+// Фразы-отказы модели бракуются, а одиночные термины в shortanswer проходят.
+func TestValidateAnswersRefusalPhrases(t *testing.T) {
+	q := moodle.QuizQuestion{Slot: 1, QType: "shortanswer", InputName: "q1:1_answer"}
+	check := func(text string) bool {
+		bad := validateAnswers([]moodle.QuizQuestion{q}, map[int]moodle.QuizAnswer{1: {Text: text}})
+		return bad[1] == ""
+	}
+
+	refusals := []string{
+		"Не могу ответить на этот вопрос",
+		"невозможно решить",
+		"Невозможно определить",
+		"недостаточно данных",
+		"Недостаточно информации",
+		"отсутствуют данные",
+		"нет данных",
+		"нет информации",
+		"не удаётся",
+		"не удается",
+		"Cannot",
+		"Can't",
+		"can’t",
+		"unable to answer",
+		"not enough information",
+	}
+	for _, text := range refusals {
+		if check(text) {
+			t.Errorf("отказ %q признан годным ответом", text)
+		}
+	}
+
+	valid := []string{"отсутствует", "невозможно", "недостаточно", "бит", "10110", "нет"}
+	for _, text := range valid {
+		if !check(text) {
+			t.Errorf("термин %q забракован как отказ", text)
+		}
 	}
 }

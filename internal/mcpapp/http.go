@@ -19,7 +19,7 @@ import (
 const (
 	// EnvBearerToken — переменная окружения с токеном для HTTP-транспорта.
 	// Пустой токен допустим только на loopback-адресе.
-	EnvBearerToken = "MOODLE_MCP_BEARER_TOKEN"
+	EnvBearerToken = "MOODLE_MCP_BEARER_TOKEN" //nolint:gosec // имя env-переменной, а не секрет
 
 	// DefaultHTTPAddr — адрес HTTP-транспорта по умолчанию (только локально).
 	DefaultHTTPAddr = "127.0.0.1:8090"

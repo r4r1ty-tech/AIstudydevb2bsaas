@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -59,7 +60,7 @@ type check struct {
 
 // loadTasks читает и валидирует файл задач.
 func loadTasks(path string) (*taskFile, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // путь к файлу задач задаёт оператор CLI
 	if err != nil {
 		return nil, fmt.Errorf("mcpeval: прочитать задачи %s: %w", path, err)
 	}
@@ -77,7 +78,7 @@ func loadTasks(path string) (*taskFile, error) {
 
 func (tf *taskFile) validate() error {
 	if len(tf.Tasks) == 0 {
-		return fmt.Errorf("нет ни одной задачи")
+		return errors.New("нет ни одной задачи")
 	}
 	seen := make(map[string]bool, len(tf.Tasks))
 	for i := range tf.Tasks {
@@ -105,11 +106,11 @@ func (s *step) validate() error {
 	switch s.Kind {
 	case "tool":
 		if strings.TrimSpace(s.Tool) == "" {
-			return fmt.Errorf("kind=tool без tool")
+			return errors.New("kind=tool без tool")
 		}
 	case "resource":
 		if strings.TrimSpace(s.URI) == "" {
-			return fmt.Errorf("kind=resource без uri")
+			return errors.New("kind=resource без uri")
 		}
 	case "prompts", "resources", "resource_templates":
 	default:

@@ -450,13 +450,13 @@ func TestServerToolsListAndCallsMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer serverSession.Close()
+	defer func() { _ = serverSession.Close() }()
 	clientSession, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).
 		Connect(ctx, clientTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clientSession.Close()
+	defer func() { _ = clientSession.Close() }()
 
 	list, err := clientSession.ListTools(ctx, nil)
 	if err != nil {
@@ -904,7 +904,7 @@ func TestStdioSmokeMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdio connect: %v\nstderr:\n%s", err, stderr.String())
 	}
-	defer clientSession.Close()
+	defer func() { _ = clientSession.Close() }()
 
 	tools, err := clientSession.ListTools(ctx, nil)
 	if err != nil {

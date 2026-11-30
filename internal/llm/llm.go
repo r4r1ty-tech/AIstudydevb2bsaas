@@ -416,7 +416,7 @@ func PoolChain(cfg *config.Config) []Target {
 				indices[i] = i
 			}
 			if len(indices) > 1 {
-				mathrand.Shuffle(len(indices), func(i, j int) {
+				mathrand.Shuffle(len(indices), func(i, j int) { //nolint:gosec // перемешивание порядка ключей, не криптография
 					indices[i], indices[j] = indices[j], indices[i]
 				})
 			}

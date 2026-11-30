@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/r4r1ty-tech/AIstudydevb2bsaas/internal/moodle"
+	"github.com/r4r1ty-tech/AIstudydevb2bsaas/internal/store"
 )
 
 // adaptiveStub — заглушка Moodle с мгновенной проверкой: состояние вопроса
@@ -75,7 +77,7 @@ func (s *adaptiveStub) pageHTML() string {
 	b.WriteString(`<input type="hidden" name="nextpage" value="0">`)
 	slotStrs := make([]string, len(s.slots))
 	for i, slot := range s.slots {
-		slotStrs[i] = fmt.Sprint(slot)
+		slotStrs[i] = strconv.Itoa(slot)
 	}
 	fmt.Fprintf(&b, `<input type="hidden" name="slots" value="%s">`, strings.Join(slotStrs, ","))
 	for i, slot := range s.slots {
@@ -382,5 +384,45 @@ func TestSubmitPageVerifiedSkipsRetryOnLowBudget(t *testing.T) {
 	}
 	if checks := st.checkLog(); len(checks) != 1 {
 		t.Errorf("проверок = %v, ожидали только первый раунд", checks)
+	}
+}
+
+// Повтор отклонённого Moodle слота не берёт ответ из базы: модель видит
+// отвергнутый вариант в промпте и даёт другой ответ.
+func TestSubmitPageVerifiedRetrySeesRejectedAnswer(t *testing.T) {
+	st := newAdaptiveStub(t, true, 1)
+	st.lockApply(func() { st.correct[1] = "right" })
+	ai := newFakeAISeq(t, `{"answers":[{"slot":1,"text":"right"}]}`)
+
+	db, err := setupStore(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := st.page().Questions[0]
+	if err := db.SaveVerifiedAnswer(store.VerifiedAnswer{
+		QHash: quizQuestionHash(q), QType: q.QType, QuestionText: q.Text,
+		AnswerJSON: `{"text":"wrong"}`, SourceTG: 1, CMID: 777,
+	}); err != nil {
+		t.Fatalf("save verified answer: %v", err)
+	}
+
+	sy, chain := aiSyncer(t, db, ai)
+	answers := map[int]moodle.QuizAnswer{1: {Text: "wrong"}}
+
+	_, got, err := sy.submitPageVerified(context.Background(), context.Background(),
+		quizTag{TG: 1, CMID: 777}, st.client(t), nil, chain, "Курс", "",
+		st.page(), answers, solvePageOpts{Budget: 5 * time.Minute})
+	if err != nil {
+		t.Fatalf("submitPageVerified: %v", err)
+	}
+	if n := ai.calls.Load(); n != 1 {
+		t.Fatalf("запросов к ИИ = %d, ожидали 1 (ответ из базы не должен подставляться)", n)
+	}
+	prompt := ai.prompts()
+	if !strings.Contains(prompt, "неверно, такой ответ не предлагай: wrong") {
+		t.Errorf("в промпте нет отклонённого ответа wrong:\n%s", prompt)
+	}
+	if got[1].Text != "right" {
+		t.Errorf("итоговый ответ = %q, ожидали right", got[1].Text)
 	}
 }

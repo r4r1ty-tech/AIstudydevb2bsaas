@@ -100,7 +100,7 @@ func runHTTP(ctx context.Context, srv *mcp.Server, opts mcpapp.HTTPOptions) erro
 	// отменённый контекст и завершаются, не дожидаясь httpShutdownTimeout.
 	httpSrv.BaseContext = func(net.Listener) context.Context { return ctx }
 
-	ln, err := net.Listen("tcp", opts.Addr)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", opts.Addr)
 	if err != nil {
 		return fmt.Errorf("mcp: слушать %s: %w", opts.Addr, err)
 	}

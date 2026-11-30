@@ -34,9 +34,9 @@ func TestBuildWritesTranscriptNotesAndPDF(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 
-	oldURL := llm.OpenCodeURL
-	llm.OpenCodeURL = api.URL
-	t.Cleanup(func() { llm.OpenCodeURL = oldURL })
+	oldURL := llm.OpenCodeGoURL
+	llm.OpenCodeGoURL = api.URL
+	t.Cleanup(func() { llm.OpenCodeGoURL = oldURL })
 
 	root := t.TempDir()
 	p := model.LecturePack{Discipline: "Сети", Number: 3, Dir: "Сети/лекция-3"}
@@ -49,7 +49,7 @@ func TestBuildWritesTranscriptNotesAndPDF(t *testing.T) {
 	}
 	cfg := &config.Config{
 		FishStudioAPIKey: "k", FishStudioAPIURL: api.URL,
-		OpenCodeAPIKey: "k",
+		OpenCodeGoAPIKey: "k",
 	}
 	if err := Build(context.Background(), cfg, root, p); err != nil {
 		t.Fatal(err)

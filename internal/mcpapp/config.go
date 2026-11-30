@@ -102,7 +102,7 @@ func LoadConfigFile(path string) (Config, error) {
 	if home, herr := os.UserHomeDir(); herr == nil {
 		path = expandHome(path, home)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // путь к конфигу задаёт сам пользователь через флаг/env
 	if err != nil {
 		return Config{}, fmt.Errorf("mcpapp: прочитать конфиг %s: %w", path, err)
 	}

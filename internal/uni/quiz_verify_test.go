@@ -253,20 +253,48 @@ func TestPickVerifierOtherProvider(t *testing.T) {
 	}
 }
 
+// Верификатор — самая сильная модель другого провайдера, а не самая быстрая:
+// flash-lite/flash не должны перепроверять ответы hydrogen/glm-5.3.
+func TestPickVerifierPrefersStrongest(t *testing.T) {
+	chain := []llm.Target{
+		{Provider: llm.Gemini, Model: "gemini-4-hydrogen"},           // лидер консенсуса
+		{Provider: llm.OpenCodeGo, Model: "glm-5.3-flash"},           // слабая, но быстрая
+		{Provider: llm.OpenCodeGo, Model: "gemini-3.5-flash-lite"},   // ещё слабее
+		{Provider: llm.RouterHub, Model: "glm-5.3"},                  // сильная
+		{Provider: llm.Cheaper, Model: "muse-spark-1.3-contributor"}, // тоже сильная
+	}
+	got, ok := pickVerifier(chain, llm.Gemini)
+	if !ok {
+		t.Fatal("должен найтись верификатор другого провайдера")
+	}
+	if got.Model != "glm-5.3" {
+		t.Fatalf("верификатором должна быть сильная glm-5.3, получили %q", got.Model)
+	}
+	// Сильных моделей нет — берём лучшую из доступных, но не отказываемся.
+	got, ok = pickVerifier(chain[1:3], llm.Gemini)
+	if !ok || got.Model != "glm-5.3-flash" {
+		t.Fatalf("из двух flash-моделей ожидали glm-5.3-flash, получили %q (ok=%v)", got.Model, ok)
+	}
+}
+
 func TestConsensusVerifyConfigDefaults(t *testing.T) {
-	sy := &Syncer{Cfg: &config.Config{}}
+	sy := &Syncer{Cfg: &config.Config{QuizConfidenceMin: 0.5}}
 	if got := sy.consensusShare(); got != 66 {
 		t.Fatalf("доля по умолчанию должна быть 66, получили %d", got)
 	}
 	if got := sy.confidenceMin(); got != 0.5 {
 		t.Fatalf("порог уверенности по умолчанию 0.5, получили %v", got)
 	}
+	// Явный 0 отключает проверку уверенности, а не превращается в 0.5.
+	if got := (&Syncer{Cfg: &config.Config{QuizConfidenceMin: 0}}).confidenceMin(); got != 0 {
+		t.Fatalf("QUIZ_CONFIDENCE_MIN=0 должен отключать проверку, получили %v", got)
+	}
 }
 
 func TestSampleVoteWeight(t *testing.T) {
 	sample := consensusSample{conf: map[int]float64{}}
-	if got := sampleVoteWeight(sample, 1); got != 1 {
-		t.Fatalf("без confidence вес должен быть 1, получили %v", got)
+	if got := sampleVoteWeight(sample, 1); got != quizVoteWeightUnknown {
+		t.Fatalf("без confidence вес должен быть нейтральным %v, получили %v", quizVoteWeightUnknown, got)
 	}
 	sample.conf[1] = 0.1
 	if got := sampleVoteWeight(sample, 1); got != quizVoteWeightFloor {
@@ -275,6 +303,9 @@ func TestSampleVoteWeight(t *testing.T) {
 	sample.conf[1] = 0.7
 	if got := sampleVoteWeight(sample, 1); got != 0.7 {
 		t.Fatalf("вес должен быть равен уверенности, получили %v", got)
+	}
+	if quizVoteWeightUnknown >= 0.7 {
+		t.Fatalf("молчание не должно перевешивать честную уверенность 0.7: %v", quizVoteWeightUnknown)
 	}
 }
 

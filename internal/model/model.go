@@ -287,7 +287,33 @@ func ResolveBBB(l Lesson, links []BBBLink) (url string, own bool) {
 	if b, ok := byKey[BBBRoomKey(l.Discipline, l.Teacher, l.Type)]; ok && strings.TrimSpace(b.URL) != "" {
 		return strings.TrimSpace(b.URL), false
 	}
-	disc, teacher := strings.TrimSpace(l.Discipline), strings.TrimSpace(l.Teacher)
+	disc, teacher, ltype := strings.TrimSpace(l.Discipline), strings.TrimSpace(l.Teacher), strings.TrimSpace(l.Type)
+	var bestRoom *BBBLink
+	for i := range links {
+		b := links[i]
+		if strings.TrimSpace(b.URL) == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(b.Key, "room|")
+		if !ok {
+			continue
+		}
+		parts := strings.SplitN(rest, "|", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(parts[0]), disc) ||
+			!strings.EqualFold(strings.TrimSpace(parts[2]), ltype) ||
+			!sameTeacher(parts[1], teacher) {
+			continue
+		}
+		if bestRoom == nil || b.UpdatedAt.After(bestRoom.UpdatedAt) {
+			bestRoom = &links[i]
+		}
+	}
+	if bestRoom != nil {
+		return strings.TrimSpace(bestRoom.URL), false
+	}
 	var best *BBBLink
 	for i := range links {
 		b := links[i]
@@ -298,7 +324,7 @@ func ResolveBBB(l Lesson, links []BBBLink) (url string, own bool) {
 			continue
 		}
 		d, t := ParseBBBKey(b.Key)
-		if d != disc || t != teacher {
+		if !strings.EqualFold(strings.TrimSpace(d), disc) || !sameTeacher(t, teacher) {
 			continue
 		}
 		if best == nil || b.UpdatedAt.After(best.UpdatedAt) {
@@ -309,6 +335,47 @@ func ResolveBBB(l Lesson, links []BBBLink) (url string, own bool) {
 		return strings.TrimSpace(best.URL), false
 	}
 	return "", false
+}
+
+// sameTeacher сравнивает ФИО преподавателя с учётом сокращения имени/отчества
+// до инициалов (публичное расписание отдаёт «Тимофеев А.В.», ЛК — «Тимофеев Александр Вадимович»)
+// и замены ё→е.
+func sameTeacher(a, b string) bool {
+	ta, tb := teacherTokens(a), teacherTokens(b)
+	if len(ta) == 0 && len(tb) == 0 {
+		return true
+	}
+	if len(ta) == 0 || len(tb) == 0 {
+		return false
+	}
+	if ta[0] != tb[0] {
+		return false
+	}
+	n := len(ta)
+	if len(tb) < n {
+		n = len(tb)
+	}
+	for i := 1; i < n; i++ {
+		ra, rb := []rune(ta[i]), []rune(tb[i])
+		if len(ra) == 1 || len(rb) == 1 {
+			if ra[0] != rb[0] {
+				return false
+			}
+			continue
+		}
+		if ta[i] != tb[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func teacherTokens(s string) []string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.ReplaceAll(s, "ё", "е")
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '.' || r == ','
+	})
 }
 
 func BBBLessonKey(lessonID int64) string {

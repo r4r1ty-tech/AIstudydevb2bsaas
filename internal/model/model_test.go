@@ -2,6 +2,7 @@ package model
 
 import (
 	"testing"
+	"time"
 )
 
 func TestMeetingKey(t *testing.T) {
@@ -141,5 +142,71 @@ func TestLessonIdentityIncludesTypeAndTeacher(t *testing.T) {
 	otherTeacher.Teacher = "Петров П.П."
 	if base.Identity() == otherTeacher.Identity() {
 		t.Fatalf("смена преподавателя должна менять Identity: %q", base.Identity())
+	}
+}
+
+func TestResolveBBBTeacherMatching(t *testing.T) {
+	t1 := time.Date(2026, 11, 14, 13, 8, 0, 0, time.UTC)
+	t2 := time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)
+	links := []BBBLink{
+		{
+			Key:       BBBRoomKey("Технологии проектирования", "Тимофеев Александр Вадимович", "Лекция"),
+			URL:       "https://bbb.ssau.ru/b/timofeev-lec",
+			UpdatedAt: t1,
+		},
+		{
+			Key:       BBBRoomKey("ЭВМ", "Соловьёва Яна Владимировна", "Лекция"),
+			URL:       "https://bbb.ssau.ru/b/solovyeva-lec",
+			UpdatedAt: t1,
+		},
+		{
+			Key:       BBBRoomKey("Матан", "Иванов Сергей Петрович", "Лекция"),
+			URL:       "https://bbb.ssau.ru/b/ivanov-sp",
+			UpdatedAt: t2,
+		},
+	}
+
+	// Публичное расписание отдаёт инициалы, в базе лежит полное ФИО из ЛК.
+	got, own := ResolveBBB(Lesson{
+		ID:         153,
+		Discipline: "Технологии проектирования",
+		Teacher:    "Тимофеев А.В.",
+		Type:       "Лекция",
+	}, links)
+	if got != "https://bbb.ssau.ru/b/timofeev-lec" || own {
+		t.Fatalf("инициалы -> полное ФИО: got=(%q, %v)", got, own)
+	}
+
+	// Буква ё vs е + пробел между инициалами.
+	got, own = ResolveBBB(Lesson{
+		ID:         164,
+		Discipline: "ЭВМ",
+		Teacher:    "Соловьева Я. В.",
+		Type:       "Лекция",
+	}, links)
+	if got != "https://bbb.ssau.ru/b/solovyeva-lec" || own {
+		t.Fatalf("ё vs е: got=(%q, %v)", got, own)
+	}
+
+	// Другой тип пары не должен подхватывать лекционную комнату.
+	got, _ = ResolveBBB(Lesson{
+		ID:         165,
+		Discipline: "Технологии проектирования",
+		Teacher:    "Тимофеев А.В.",
+		Type:       "Лабораторная",
+	}, links)
+	if got != "" {
+		t.Fatalf("другой тип пары не должен матчиться: got=%q", got)
+	}
+
+	// Однофамилец с другими инициалами не должен матчиться.
+	got, _ = ResolveBBB(Lesson{
+		ID:         166,
+		Discipline: "Матан",
+		Teacher:    "Иванов А.В.",
+		Type:       "Лекция",
+	}, links)
+	if got != "" {
+		t.Fatalf("однофамилец с другими инициалами не должен матчиться: got=%q", got)
 	}
 }

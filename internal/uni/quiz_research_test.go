@@ -150,13 +150,13 @@ func TestResearchLimit(t *testing.T) {
 // Страница из пяти вопросов: дословные фразы идут первыми, всего не больше
 // quizMaxSearchesPage поисков, один и тот же запрос дважды не ищется.
 func TestSolvePageSearchBudget(t *testing.T) {
-	var qs []moodle.QuizQuestion
 	subjects := []string{"TCP", "UDP", "IP", "HTTP", "DNS"}
+	qs := make([]moodle.QuizQuestion, 0, len(subjects))
 	for i, s := range subjects {
 		qs = append(qs, moodle.QuizQuestion{Slot: i + 1, QType: "shortanswer", InputName: fmt.Sprintf("q%d", i+1),
-			Text: fmt.Sprintf("%s: какой протокол обеспечивает надёжную доставку сегментов между узлами сети?", s)})
+			Text: s + ": какой протокол обеспечивает надёжную доставку сегментов между узлами сети?"})
 	}
-	var ans []string
+	ans := make([]string, 0, len(qs))
 	for i := range qs {
 		ans = append(ans, fmt.Sprintf(`{"slot":%d,"text":"TCP","confidence":0.9}`, i+1))
 	}

@@ -29,7 +29,7 @@ func mockServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mock-mcp", Version: "test"}, nil)
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "ok"}, func(_ context.Context, _ *mcp.CallToolRequest, in valueIn) (*mcp.CallToolResult, valueOut, error) {
-		return nil, valueOut{Value: in.Value}, nil
+		return nil, valueOut(in), nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: "is_error"}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, valueOut, error) {
 		return &mcp.CallToolResult{

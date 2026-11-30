@@ -121,19 +121,59 @@ func TestGenParamsFallbackOnUnknownField(t *testing.T) {
 }
 
 func TestGenParamsRejected(t *testing.T) {
-	if !genParamsRejected(http.StatusBadRequest, []byte(`{"error":"unknown field reasoning_effort"}`)) {
-		t.Fatal("400 про незнакомое поле — повод повторить без параметров")
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"незнакомое поле reasoning_effort", http.StatusBadRequest, `{"error":"unknown field reasoning_effort"}`, true},
+		{"unsupported parameter", http.StatusBadRequest, `{"error":"unsupported parameter: max_tokens"}`, true},
+		{"extra_forbidden", http.StatusUnprocessableEntity, `{"detail":[{"type":"extra_forbidden","loc":["body","response_format"]}]}`, true},
+		{"additional properties", http.StatusBadRequest, `{"error":"additional properties are not allowed ('temperature' was unexpected)"}`, true},
+		{"thinking не поддерживается", http.StatusBadRequest, `{"error":"thinking is not supported for this model"}`, true},
+		{"неконкретный 400", http.StatusBadRequest, `{"error":"bad request"}`, false},
+		{"превышение контекста", http.StatusBadRequest, `{"error":"context length exceeded: 9000 > 8192"}`, false},
+		{"битая картинка", http.StatusBadRequest, `{"error":"failed to decode image: invalid JPEG"}`, false},
+		{"401 — проблема ключа", http.StatusUnauthorized, `unknown reasoning field`, false},
+		{"500 — не повод откатывать параметры", http.StatusInternalServerError, `unknown field reasoning_effort`, false},
+		{"неверный ключ", http.StatusBadRequest, `{"error":"API key not valid"}`, false},
+		{"неизвестная модель", http.StatusBadRequest, `{"error":"model gemini-x not found"}`, false},
 	}
-	if !genParamsRejected(http.StatusBadRequest, []byte(`{"error":"bad request"}`)) {
-		t.Fatal("неконкретный 400 — тоже повторяем без параметров")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := genParamsRejected(tc.status, []byte(tc.body)); got != tc.want {
+				t.Fatalf("genParamsRejected(%d, %q) = %t, ожидали %t", tc.status, tc.body, got, tc.want)
+			}
+		})
 	}
-	if genParamsRejected(http.StatusUnauthorized, []byte(`unknown reasoning field`)) {
-		t.Fatal("401 — проблема ключа, а не параметров")
+}
+
+// Отказ одной модели не должен отключать параметры генерации остальным
+// моделям того же провайдера.
+func TestGenParamsUnsupportedPerModel(t *testing.T) {
+	resetGenParamsCache()
+	t.Cleanup(resetGenParamsCache)
+
+	msgs := []chatMessage{{Role: "user", Content: "x"}}
+	bad := Target{Provider: "gateway", Model: "model-a", url: "https://api.example.com", key: "k"}
+	good := Target{Provider: "gateway", Model: "model-b", url: "https://api.example.com", key: "k"}
+
+	markGenParamsUnsupported(bad)
+	if !genParamsUnsupported(bad) {
+		t.Fatal("отказ модели model-a не запомнился")
 	}
-	if genParamsRejected(http.StatusBadRequest, []byte(`{"error":"API key not valid"}`)) {
-		t.Fatal("неверный ключ не должен отключать размышления")
+	if genParamsUnsupported(good) {
+		t.Fatal("отказ model-a отключил параметры для model-b")
 	}
-	if genParamsRejected(http.StatusBadRequest, []byte(`{"error":"model gemini-x not found"}`)) {
-		t.Fatal("неизвестная модель не должна отключать размышления")
+
+	p, extra := buildChatPayload(good, msgs, GenOpts{ReasoningEffort: "high", MaxTokens: 100})
+	if !extra || p["reasoning_effort"] != "high" || p["max_tokens"] != 100 {
+		t.Fatalf("model-b должна получать параметры: %+v (extra=%t)", p, extra)
+	}
+
+	p, extra = buildChatPayload(bad, msgs, GenOpts{ReasoningEffort: "high", MaxTokens: 100})
+	if extra || p["reasoning_effort"] != nil || p["max_tokens"] != nil {
+		t.Fatalf("model-a должна получать только model+messages: %+v (extra=%t)", p, extra)
 	}
 }

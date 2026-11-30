@@ -152,33 +152,44 @@ func buildChatPayload(t Target, msgs any, o GenOpts) (map[string]any, bool) {
 	return payload, extra
 }
 
-// genParamsRejected — провайдер отверг запрос, и виноваты, скорее всего, наши
-// необязательные параметры. Ошибки ключа, доступа и неизвестной модели
-// исключаем: иначе один такой ответ навсегда отключил бы размышления.
+// genParamsRejected — провайдер отверг запрос, и виноваты именно наши
+// необязательные параметры генерации. Прочие 400/422 (битая картинка,
+// превышение контекста, ключ, неизвестная модель) поводом отключать
+// reasoning_effort/max_tokens не считаются: тело должно явно называть
+// неподдерживаемый параметр.
 func genParamsRejected(status int, body []byte) bool {
 	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
 		return false
 	}
 	s := strings.ToLower(string(body))
-	for _, n := range []string{"api key", "api_key", "apikey", "authorization", "permission", "quota", "credential", "not found"} {
+	for _, n := range []string{
+		"reasoning", "thinking", "response_format", "json_object",
+		"temperature", "max_tokens", "max_completion_tokens",
+		"unknown field", "unrecognized", "unsupported parameter",
+		"extra_forbidden", "additional properties",
+	} {
 		if strings.Contains(s, n) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
-// rejectedGenParams — адреса API, которым не нужно больше слать параметры
-// генерации: один 400 запоминается до перезапуска процесса.
-var rejectedGenParams sync.Map // url -> struct{}
+// rejectedGenParams — пары «адрес API + модель», которым не нужно больше
+// слать параметры генерации: один 400 запоминается до перезапуска процесса.
+// Ключ включает модель, иначе отказ одной модели выключил бы параметры
+// для всех моделей того же провайдера.
+var rejectedGenParams sync.Map // url\x00model -> struct{}
+
+func genParamsKey(t Target) string { return t.url + "\x00" + t.Model }
 
 func genParamsUnsupported(t Target) bool {
-	_, ok := rejectedGenParams.Load(t.url)
+	_, ok := rejectedGenParams.Load(genParamsKey(t))
 	return ok
 }
 
 func markGenParamsUnsupported(t Target) {
-	if _, loaded := rejectedGenParams.LoadOrStore(t.url, struct{}{}); !loaded {
+	if _, loaded := rejectedGenParams.LoadOrStore(genParamsKey(t), struct{}{}); !loaded {
 		logx.Warnf("llm", "%s: API отверг параметры генерации — дальше шлю только model+messages", t)
 	}
 }

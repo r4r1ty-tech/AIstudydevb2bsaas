@@ -68,7 +68,7 @@ func TestCollectMoodleCourseTextCollapsesAndReadsFiles(t *testing.T) {
 	mux := http.NewServeMux()
 	var srv *httptest.Server
 	mux.HandleFunc("/course/view.php", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `<html><body><ul>
+		_, _ = fmt.Fprintf(w, `<html><body><ul>
 <li class="section course-section"><h3 class="sectionname">Введение</h3>
 <div class="content">                                          Предел
           последовательности
@@ -78,7 +78,7 @@ func TestCollectMoodleCourseTextCollapsesAndReadsFiles(t *testing.T) {
 </ul></body></html>`, srv.URL, srv.URL)
 	})
 	mux.HandleFunc("/mod/folder/view.php", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `<html><body><ul>
+		_, _ = fmt.Fprintf(w, `<html><body><ul>
 <li><a href="%s/pluginfile.php/1/lecture.pdf">lecture.pdf</a></li>
 <li><a href="%s/pluginfile.php/1/summary.html">summary.html</a></li>
 <li><a href="/mod/folder/view.php?id=11">вложенная папка</a></li>
@@ -132,7 +132,7 @@ func TestCollectMoodleCourseTextSurvivesFileErrors(t *testing.T) {
 	mux := http.NewServeMux()
 	var srv *httptest.Server
 	mux.HandleFunc("/course/view.php", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `<html><body><ul>
+		_, _ = fmt.Fprintf(w, `<html><body><ul>
 <li class="section course-section"><h3 class="sectionname">Тема</h3><div>Короткий текст темы</div></li>
 <li class="activity modtype_folder"><a class="activityname" href="%s/mod/folder/view.php?id=10">Битая папка</a></li>
 <li class="activity modtype_resource"><a class="activityname" href="%s/pluginfile.php/1/broken.pdf">Битый файл</a></li>

@@ -3,12 +3,14 @@ package bbb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -92,7 +94,7 @@ func TestDirectJoinGreetSlidesAndLeave(t *testing.T) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		_, _ = io.WriteString(w, `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><rect width="100" height="80" fill="blue"/></svg>`)
 	})
-	mux.Handle("/html5client/sockjs/123/abcdefgh/websocket", websocket.Handler(func(ws *websocket.Conn) {
+	mux.Handle("/html5client/sockjs/", websocket.Handler(func(ws *websocket.Conn) {
 		_ = websocket.Message.Send(ws, "o")
 		for {
 			var frame string
@@ -253,7 +255,7 @@ func TestDirectLobbyPromotion(t *testing.T) {
 	mux.HandleFunc("/bigbluebutton/api/stuns", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
-	mux.Handle("/html5client/sockjs/123/abcdefgh/websocket", websocket.Handler(func(ws *websocket.Conn) {
+	mux.Handle("/html5client/sockjs/", websocket.Handler(func(ws *websocket.Conn) {
 		_ = websocket.Message.Send(ws, "o")
 		for {
 			var frame string
@@ -336,7 +338,7 @@ func TestDirectSFUAudioAndRecording(t *testing.T) {
 	mux.HandleFunc("/bigbluebutton/api/stuns", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{})
 	})
-	mux.Handle("/html5client/sockjs/123/abcdefgh/websocket", websocket.Handler(func(ws *websocket.Conn) {
+	mux.Handle("/html5client/sockjs/", websocket.Handler(func(ws *websocket.Conn) {
 		_ = websocket.Message.Send(ws, "o")
 		for {
 			var frame string
@@ -607,5 +609,35 @@ func TestDirectSessionMultiPresentationIncrementalGrab(t *testing.T) {
 	}
 	if n3 != 4 {
 		t.Fatalf("third GrabSlides count = %d, want 4", n3)
+	}
+}
+
+func TestSockJSPath(t *testing.T) {
+	a := sockJSPath()
+	b := sockJSPath()
+	if a == b {
+		t.Fatalf("два вызова sockJSPath вернули одинаковый путь: %q", a)
+	}
+	for _, p := range []string{a, b} {
+		parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+		if len(parts) != 5 || parts[0] != "html5client" || parts[1] != "sockjs" || parts[4] != "websocket" {
+			t.Fatalf("неожиданный формат пути: %q", p)
+		}
+		if len(parts[2]) != 3 || len(parts[3]) != 8 {
+			t.Fatalf("неожиданная длина server/session id в %q", p)
+		}
+	}
+}
+
+func TestIsBBBReject(t *testing.T) {
+	rej := &bbbRejectError{msg: "bbb enter: User denied access for this session"}
+	if !isBBBReject(rej) {
+		t.Fatal("ожидали isBBBReject=true для bbbRejectError")
+	}
+	if !isBBBReject(fmt.Errorf("wrap: %w", rej)) {
+		t.Fatal("ожидали isBBBReject=true для обёрнутого bbbRejectError")
+	}
+	if isBBBReject(errors.New("dial tcp: i/o timeout")) {
+		t.Fatal("сетевая ошибка не должна считаться bbbRejectError")
 	}
 }

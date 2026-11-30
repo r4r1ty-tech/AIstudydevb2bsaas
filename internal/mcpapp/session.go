@@ -299,7 +299,7 @@ func (s *Session) fetchCoursesLocked(ctx context.Context) ([]Course, error) {
 // предупреждения, а не отказ: env-пара может оказаться рабочей.
 func loadDBAccount(dbPath, keyPath string) (login, password, session string, warnings []string, err error) {
 	if keyPath == "" {
-		return "", "", "", nil, fmt.Errorf("mcpapp: MOODLE_MCP_DB задан, но MOODLE_MCP_SECRET_KEY_FILE пуст")
+		return "", "", "", nil, errors.New("mcpapp: MOODLE_MCP_DB задан, но MOODLE_MCP_SECRET_KEY_FILE пуст")
 	}
 	if _, statErr := os.Stat(dbPath); statErr != nil {
 		return "", "", "", nil, fmt.Errorf("mcpapp: база %s: %w", dbPath, statErr)
@@ -322,7 +322,8 @@ func loadDBAccount(dbPath, keyPath string) (login, password, session string, war
 		}
 	}()
 	var loginRaw, secret, sess sql.NullString
-	rowErr := db.QueryRow(`SELECT login, secret, session FROM accounts WHERE kind = 'moodle' ORDER BY telegram_id LIMIT 1`).
+	rowErr := db.QueryRowContext(context.Background(),
+		`SELECT login, secret, session FROM accounts WHERE kind = 'moodle' ORDER BY telegram_id LIMIT 1`).
 		Scan(&loginRaw, &secret, &sess)
 	if errors.Is(rowErr, sql.ErrNoRows) {
 		return "", "", "", []string{"в базе нет аккаунта Moodle"}, nil
@@ -371,7 +372,7 @@ func (s *Session) readCookieFile() string {
 			s.warn("session.json: права были шире 0600, исправлены")
 		}
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // путь к session.json задаёт конфиг самого сервера
 	if err != nil {
 		s.warn("session.json не прочитан: " + err.Error())
 		return ""

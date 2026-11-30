@@ -67,6 +67,9 @@ type solvePageOpts struct {
 	// Feedback — slot → почему прошлый ответ не принят (вердикт Moodle
 	// в adaptive-тестах); попадает в промпт как обратная связь.
 	Feedback map[int]string
+	// Rejected — slot → ответ, который Moodle только что отверг (adaptive-проверка).
+	// Уходит в промпт как известный неверный ответ, чтобы модель не повторяла его.
+	Rejected map[int]string
 }
 
 // quizThinkMinBudget — ниже этого бюджета на страницу максимальные
@@ -178,7 +181,19 @@ func (s *Syncer) solvePageWithOpts(ctx context.Context, tag quizTag, c *moodle.C
 		return nil, res, pl, fmt.Errorf("не решён ни один вопрос страницы: решатель не заполняет %s", strings.Join(unsup, ", "))
 	}
 
-	known, rest := s.answersFromBase(tag, supported)
+	// Слоты из opts.Feedback переспрашиваются по вердикту Moodle: их ответ нельзя
+	// брать из базы или расчётом, иначе тот же неверный ответ вернётся по кругу.
+	retry := make(map[int]bool, len(opts.Feedback))
+	for slot := range opts.Feedback {
+		retry[slot] = true
+	}
+	cacheQs := make([]moodle.QuizQuestion, 0, len(supported))
+	for _, q := range supported {
+		if !retry[q.Slot] {
+			cacheQs = append(cacheQs, q)
+		}
+	}
+	known, _ := s.answersFromBase(tag, cacheQs)
 	if known == nil {
 		known = map[int]moodle.QuizAnswer{}
 	}
@@ -190,22 +205,26 @@ func (s *Syncer) solvePageWithOpts(ctx context.Context, tag quizTag, c *moodle.C
 
 	// Задачи по теории информации (LZ77/LZ78/LZSS, Хаффман) считаются кодом:
 	// модель на них ошибается даже единогласно, а расчёт проверяется обратным
-	// действием. Такие слоты в ИИ не уходят.
+	// действием. Такие слоты в ИИ не уходят, кроме переспрашиваемых.
 	det := map[int]moodle.QuizAnswer{}
-	left := make([]moodle.QuizQuestion, 0, len(rest))
-	for _, q := range rest {
-		if r, ok := quizsolver.Solve(q.Text); ok {
-			if a, ok := detAnswer(q, r); ok {
-				det[q.Slot] = a
-				logx.Infof("uni", "quiz %s: слот %d решён расчётом (%s): %q", tag, q.Slot, r.Algorithm, r.Answer)
-				pl.Notes = append(pl.Notes, fmt.Sprintf("вопрос %d решён расчётом (%s)", q.Slot, r.Algorithm))
-				continue
-			}
-			logx.Debugf("uni", "quiz %s: слот %d: расчёт (%s) не совпал с вариантами ответа, отдаю ИИ", tag, q.Slot, r.Algorithm)
+	var rest []moodle.QuizQuestion
+	for _, q := range supported {
+		if _, fromBase := known[q.Slot]; fromBase {
+			continue
 		}
-		left = append(left, q)
+		if !retry[q.Slot] {
+			if r, ok := quizsolver.Solve(q.Text); ok {
+				if a, ok := detAnswer(q, r); ok {
+					det[q.Slot] = a
+					logx.Infof("uni", "quiz %s: слот %d решён расчётом (%s): %q", tag, q.Slot, r.Algorithm, r.Answer)
+					pl.Notes = append(pl.Notes, fmt.Sprintf("вопрос %d решён расчётом (%s)", q.Slot, r.Algorithm))
+					continue
+				}
+				logx.Debugf("uni", "quiz %s: слот %d: расчёт (%s) не совпал с вариантами ответа, отдаю ИИ", tag, q.Slot, r.Algorithm)
+			}
+		}
+		rest = append(rest, q)
 	}
-	rest = left
 	for slot, a := range det {
 		known[slot] = a
 	}
@@ -224,7 +243,7 @@ func (s *Syncer) solvePageWithOpts(ctx context.Context, tag quizTag, c *moodle.C
 		answers[slot] = a
 	}
 	if err == nil && len(answers) == 0 {
-		return nil, res, aiPl, fmt.Errorf("ни один вопрос страницы не решён")
+		return nil, res, aiPl, errors.New("ни один вопрос страницы не решён")
 	}
 	return answers, res, aiPl, err
 }
@@ -285,6 +304,15 @@ func (s *Syncer) solvePageAI(ctx context.Context, tag quizTag, c *moodle.Client,
 		for _, w := range list {
 			pc.wrong[slot] = append(pc.wrong[slot], w.text)
 		}
+	}
+	// Ответ, который Moodle только что отверг при проверке adaptive: показываем
+	// модели как известный неверный, чтобы она дала другой вариант.
+	for slot, text := range opts.Rejected {
+		text = strings.TrimSpace(text)
+		if text == "" || containsString(pc.wrong[slot], text) {
+			continue
+		}
+		pc.wrong[slot] = append(pc.wrong[slot], text)
 	}
 	if ws != nil {
 		reqs := pageSearchReqs(pc, qs)
@@ -798,7 +826,14 @@ func unsupportedQuestion(q moodle.QuizQuestion) bool {
 	return len(q.Choices) == 0 && len(q.MatchOptions) == 0 && q.InputName == ""
 }
 
-var quizRefusal = regexp.MustCompile(`(?i)(невозможно|не могу|не удаётся|не удается|отсутству|недостаточно|нет данных|нет информации|cannot|can't|unable|not enough)`)
+// quizRefusal — фразы-отказы модели. Баним только отказ целиком, а не отдельные
+// термины: короткие валидные ответы вроде «отсутствует», «невозможно»,
+// «недостаточно» должны проходить.
+var quizRefusal = regexp.MustCompile(`(?i)(?:` +
+	`не могу ответить|невозможно (?:решить|определить)|недостаточно (?:данных|информации)|` +
+	`отсутствуют данные|нет (?:данных|информации)|не уда[её]тся|` +
+	`\bcannot\b|\bcan['’]t\b|\bunable to\b|\bnot enough\b` +
+	`)`)
 var quizDigit = regexp.MustCompile(`\d`)
 
 // validateAnswers — slot → почему ответ не годится. Пустая карта — сдавать можно.

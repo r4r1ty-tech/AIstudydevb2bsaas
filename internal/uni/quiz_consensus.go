@@ -38,8 +38,9 @@ type consensusVote struct {
 	answers map[string]moodle.QuizAnswer
 	targets map[string]llm.Target
 	conf    map[string]float64
-	// weights — сумма весов голосов за вариант: вес = max(conf, floor),
-	// при отсутствии confidence вес 1. Именно она решает победителя.
+	// weights — сумма весов голосов за вариант: вес = max(conf, floor).
+	// Модель без confidence получает нейтральный вес: она не должна
+	// перевешивать честные оценки 0.6..0.9.
 	weights map[string]float64
 }
 
@@ -551,12 +552,18 @@ func (s *Syncer) resolveConsensus(qs []moodle.QuizQuestion, votes map[int]*conse
 	}
 }
 
+// quizVoteWeightUnknown — вес голоса модели, не сообщившей confidence. Ниже
+// честной уверенности 0.6..0.9, но выше floor: молчание не должно побеждать
+// осознанный ответ.
+const quizVoteWeightUnknown = 0.5
+
 // sampleVoteWeight — вес одного голоса: уверенность модели, но не ниже
-// floor. Модель не сообщила confidence — считаем голос полноценным (1).
+// floor. Модель не сообщила confidence — нейтральный вес (не максимальный),
+// чтобы не перевешивать модели, честно оценившие свой ответ.
 func sampleVoteWeight(sample consensusSample, slot int) float64 {
 	c, ok := sample.conf[slot]
 	if !ok {
-		return 1
+		return quizVoteWeightUnknown
 	}
 	return voteWeight(c)
 }
@@ -743,9 +750,30 @@ func topCandidates(v *consensusVote, max int) []verifyCandidate {
 	return out
 }
 
-// pickVerifier — самая быстрая модель цепочки, чей провайдер отличается от
-// провайдера лидера: независимость важнее скорости, но внутри неё берём
-// самую дешёвую по времени.
+// targetQuality — сила модели для роли независимого проверяющего: больше —
+// лучше. Слабые flash-lite/free не должны перепроверять ответы сильных
+// hydrogen/neon/glm-5.3/pro: иначе верификатор сам портит консенсус.
+func targetQuality(t llm.Target) int {
+	m := strings.ToLower(t.Model)
+	switch {
+	case strings.Contains(m, "lite"), strings.Contains(m, "free"):
+		return 0
+	case strings.Contains(m, "flash"):
+		return 1
+	case strings.Contains(m, "hydrogen"), strings.Contains(m, "neon"),
+		strings.Contains(m, "pro"), strings.Contains(m, "glm-5.3"),
+		strings.Contains(m, "muse"):
+		return 3
+	default:
+		return 2
+	}
+}
+
+// pickVerifier — самая сильная модель цепочки, чей провайдер отличается от
+// провайдера лидера. Независимость важна, но верификатор должен быть не слабее
+// того, кого он проверяет: перебираем от качества, а не от скорости, поэтому
+// flash-lite/flash остаются в резерве и берутся, только если сильнее нет.
+// При равном качестве выигрывает первая в цепочке (она отсортирована от лучшей).
 func pickVerifier(chain []llm.Target, exclude string) (llm.Target, bool) {
 	var best llm.Target
 	found := false
@@ -753,7 +781,7 @@ func pickVerifier(chain []llm.Target, exclude string) (llm.Target, bool) {
 		if t.Provider == exclude || t.Model == "" {
 			continue
 		}
-		if !found || targetSpeed(t) < targetSpeed(best) {
+		if !found || targetQuality(t) > targetQuality(best) {
 			best, found = t, true
 		}
 	}
@@ -906,17 +934,23 @@ func (s *Syncer) consensusShare() int {
 	return cfg.QuizConsensusShare
 }
 
+// quizConfidenceMinDefault — порог уверенности, когда он не задан.
+const quizConfidenceMinDefault = 0.5
+
 // confidenceMin — минимальная уверенность модели в ответе (0..1).
+// Явный QUIZ_CONFIDENCE_MIN=0 выключает проверку (docs/OPERATIONS.md): тогда
+// решают только голоса. Нет конфига или значение вне 0..1 — порог по умолчанию.
 func (s *Syncer) confidenceMin() float64 {
 	cfg := s.getCfg()
-	if cfg == nil || cfg.QuizConfidenceMin <= 0 || cfg.QuizConfidenceMin > 1 {
-		return 0.5
+	if cfg == nil || cfg.QuizConfidenceMin < 0 || cfg.QuizConfidenceMin > 1 {
+		return quizConfidenceMinDefault
 	}
 	return cfg.QuizConfidenceMin
 }
 
 // confidentEnough — модель сама оценила ответ не ниже порога. Нулевая
 // уверенность значит «модель не сообщила»: тогда решает только доля голосов.
+// При QUIZ_CONFIDENCE_MIN=0 порог нулевой — проверка уверенности выключена.
 func (s *Syncer) confidentEnough(v *consensusVote, key string) bool {
 	c := v.conf[key]
 	return c <= 0 || c >= s.confidenceMin()

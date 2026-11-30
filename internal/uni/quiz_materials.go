@@ -45,7 +45,7 @@ func (s *Syncer) collectMoodleCourseText(ctx context.Context, tag quizTag, c *mo
 // slidesText собирает текстовый слой слайдов из <dir>/slides/slides.json
 // в порядке номеров слайдов, не больше materialsFileMaxChars символов.
 func slidesText(dir string) string {
-	data, err := os.ReadFile(filepath.Join(dir, "slides", "slides.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "slides", "slides.json")) //nolint:gosec // путь собирается из каталога записей, заданного конфигом
 	if err != nil || len(data) == 0 {
 		return ""
 	}

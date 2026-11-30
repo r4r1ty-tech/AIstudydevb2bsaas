@@ -394,7 +394,7 @@ func loadNotePacks(ctx context.Context, dbPath string) ([]dbNotePack, error) {
 		}
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []dbNotePack
 	for rows.Next() {
 		var p dbNotePack
@@ -746,7 +746,7 @@ func isNoteSlideImage(name string) bool {
 // readLimited читает не больше limit+1 байт: лишний байт нужен только чтобы
 // не тянуть в память огромный файл целиком.
 func readLimited(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // путь собирается из каталога записей конфига
 	if err != nil {
 		return nil, err
 	}

@@ -22,7 +22,7 @@ func TestDoWithLimitContentLengthTooLarge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, body, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/file.bin"), 100, allowHost(srv.URL))
+	resp, body, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/file.bin"), 100, allowHost(srv.URL)) //nolint:bodyclose // тело закрывает DoWithLimit
 	if !errors.Is(err, ErrBodyTooLarge) {
 		t.Fatalf("err = %v, want ErrBodyTooLarge", err)
 	}
@@ -51,7 +51,7 @@ func TestDoWithLimitChunkedTooLarge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, body, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/chunked.bin"), limit, allowHost(srv.URL))
+	_, body, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/chunked.bin"), limit, allowHost(srv.URL)) //nolint:bodyclose // тело закрывает DoWithLimit
 	if !errors.Is(err, ErrBodyTooLarge) {
 		t.Fatalf("err = %v, want ErrBodyTooLarge", err)
 	}
@@ -73,7 +73,7 @@ func TestDoWithLimitExactLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, body, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/exact.bin"), limit, allowHost(srv.URL))
+	resp, body, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/exact.bin"), limit, allowHost(srv.URL)) //nolint:bodyclose // тело закрывает DoWithLimit
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
@@ -100,7 +100,7 @@ func TestDoWithLimitBlocksForeignRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = s.DoWithLimit(mustRequest(t, s, srv.URL+"/redirect"), 1024, allowHost(srv.URL))
+	_, _, err = s.DoWithLimit(mustRequest(t, s, srv.URL+"/redirect"), 1024, allowHost(srv.URL)) //nolint:bodyclose // тело закрывает DoWithLimit
 	if err == nil {
 		t.Fatal("ожидали ошибку на редиректе на чужой хост")
 	}
@@ -129,7 +129,7 @@ func TestDoWithLimitCallsCheckURLOnEveryHop(t *testing.T) {
 		atomic.AddInt32(&calls, 1)
 		return allowHost(srv.URL)(u)
 	}
-	if _, _, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/start"), 1024, check); err != nil {
+	if _, _, err := s.DoWithLimit(mustRequest(t, s, srv.URL+"/start"), 1024, check); err != nil { //nolint:bodyclose // тело закрывает DoWithLimit
 		t.Fatalf("err = %v", err)
 	}
 	if got := atomic.LoadInt32(&calls); got != 2 {
@@ -150,7 +150,7 @@ func TestDoWithLimitRejectsBeforeRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	deny := errors.New("host denied")
-	_, _, err = s.DoWithLimit(mustRequest(t, s, srv.URL+"/x"), 1024, func(*url.URL) error { return deny })
+	_, _, err = s.DoWithLimit(mustRequest(t, s, srv.URL+"/x"), 1024, func(*url.URL) error { return deny }) //nolint:bodyclose // тело закрывает DoWithLimit
 	if !errors.Is(err, deny) {
 		t.Fatalf("err = %v, ожидали обёрнутую ошибку checkURL", err)
 	}

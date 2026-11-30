@@ -29,26 +29,34 @@ var (
 
 	reDecode = regexp.MustCompile(`(?i)декодир|расшифр|восстанов`)
 	reEncode = regexp.MustCompile(`(?i)сжать|сжатие|закодир|кодирован`)
-
-	reNoSpace   = regexp.MustCompile(`(?i)без\s+пробел`)
-	reWithSpace = regexp.MustCompile(`(?i)с\s+пробел`)
 )
 
-// payload возвращает содержательную часть условия после первого двоеточия,
-// отрезая служебный хвост («Словарь - …», «Размер буфера - …», «Запишите …»).
+// payload возвращает содержательную часть условия — текст после двоеточия,
+// отделяющего формулировку задания от данных. Служебный хвост
+// («Словарь - …», «Запишите …») отрезается.
 func payload(cond string) (string, bool) {
-	i := strings.Index(cond, ":")
+	head := cond
+	for _, re := range []*regexp.Regexp{reTailDict, reTailWrite, reTailFormat, reTailExample, reTailAnswer} {
+		if m := re.FindStringIndex(head); m != nil {
+			head = head[:m[0]]
+		}
+	}
+	i := strings.Index(head, ":")
 	if i < 0 {
 		return "", false
 	}
-	rest := cond[i+1:]
-	cut := len(rest)
-	for _, re := range []*regexp.Regexp{reTailDict, reTailWrite, reTailFormat, reTailExample, reTailAnswer} {
-		if m := re.FindStringIndex(rest); m != nil && m[0] < cut {
-			cut = m[0]
+	// Перед данными может стоять ещё одна формулировка («Задание 1: Сжать
+	// сообщение методом LZ77: СКЛАД»): тогда двоеточий несколько, и данные
+	// начинаются после последнего. Двоеточия внутри данных (таблицы, текст)
+	// не трогаем: берём последнее, только если между ним и предыдущим
+	// двоеточием стоит инструкция, а не сами данные.
+	if j := strings.LastIndex(head, ":"); j > i {
+		prev := strings.LastIndex(head[:j], ":")
+		if seg := head[prev+1 : j]; isEncode(seg) || isDecode(seg) {
+			i = j
 		}
 	}
-	out := strings.TrimSpace(rest[:cut])
+	out := strings.TrimSpace(head[i+1:])
 	return out, out != ""
 }
 
@@ -89,23 +97,6 @@ func applyCase(s, cond string) string {
 		return strings.ToLower(s)
 	}
 	return s
-}
-
-// recordSep — разделитель между записями сжатого сообщения.
-func recordSep(cond string) string {
-	if reNoSpace.MatchString(cond) {
-		return ""
-	}
-	if reWithSpace.MatchString(cond) {
-		return " "
-	}
-	return ""
-}
-
-// hammingParityOdd — в условии задана нечётная чётность.
-func hammingParityOdd(cond string) bool {
-	l := strings.ToLower(cond)
-	return strings.Contains(l, "нечёт") || strings.Contains(l, "нечет")
 }
 
 // bitRun собирает строку из нулей и единиц, допуская пробелы-разделители.
