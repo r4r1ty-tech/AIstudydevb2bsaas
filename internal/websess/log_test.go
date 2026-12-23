@@ -103,4 +103,33 @@ func TestFormForLogMasksQuizAnswers(t *testing.T) {
 			t.Fatalf("нет %q в логе: %s", want, got)
 		}
 	}
+
+	// Файл в multipart не должен попадать в лог содержимым.
+	body.Reset()
+	mw = multipart.NewWriter(&body)
+	if err := mw.WriteField("itemid", "424242"); err != nil {
+		t.Fatal(err)
+	}
+	fw, err := mw.CreateFormFile("repo_upload_file", "lab_test.ipynb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte("TOP-SECRET-FILE-CONTENT")); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err = http.NewRequest(http.MethodPost, "http://moodle/repository/repository_ajax.php?action=upload", bytes.NewReader(body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	got = formForLog(req)
+	if strings.Contains(got, "TOP-SECRET-FILE-CONTENT") {
+		t.Fatalf("содержимое файла в логе: %s", got)
+	}
+	if !strings.Contains(got, "repo_upload_file=<file>") || !strings.Contains(got, "itemid=424242") {
+		t.Fatalf("нет маркера файла в логе: %s", got)
+	}
 }

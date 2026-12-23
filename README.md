@@ -238,7 +238,7 @@ flowchart TD
 │   ├── logx/          уровни логов, stderr и файл, ротация
 │   ├── lk/            клиент lk.ssau.ru: вход, расписание, ФИО
 │   ├── model/         доменные типы: User, Lesson, JoinIntent, LecturePack
-│   ├── moodle/        клиент Moodle: вход, курсы, сроки, попытки, review
+│   ├── moodle/        клиент Moodle: вход, курсы, сроки, попытки, задания, review
 │   ├── notes/         STT, vision, конспект, PDF через Typst
 │   ├── notify/        отправка в Telegram без процесса tg
 │   ├── panelpass/     часовые пароли входа в панель

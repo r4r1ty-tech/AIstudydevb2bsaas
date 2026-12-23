@@ -2,10 +2,11 @@
 
 `cmd/mcp` — MCP-сервер над Moodle `do.ssau.ru`. По умолчанию он только читает:
 отдаёт студенту его курсы, структуру, материалы, сроки, файлы и локальные
-конспекты лекций. Запись в тесты (`start`/`submit`/`finish`) выключена и
-включается отдельной настройкой только с явным `confirm=true`. Работает по
-stdio или Streamable HTTP, подключается к Claude Desktop, OpenCode, Cursor и
-любому другому MCP-клиенту.
+конспекты лекций. Запись в Moodle — попытки тестов (`start`/`submit`/`finish`)
+и сдача заданий (`moodle_assign_submit`) — выключена и включается отдельной
+настройкой только с явным `confirm=true`. Работает по stdio или Streamable
+HTTP, подключается к Claude Desktop, OpenCode, Cursor и любому другому
+MCP-клиенту.
 
 Документ описывает архитектуру, контракт инструментов, запуск, безопасность и
 eval-прогон. Устройство остальных процессов — [ARCHITECTURE.md](ARCHITECTURE.md),
@@ -19,6 +20,13 @@ eval-прогон. Устройство остальных процессов �
 - **Тесты.** Метаданные, страницы и разбор попыток читаются. Начать, отправить
   страницу и завершить попытку можно только осознанно: без `confirm=true`
   инструмент вернёт `confirmation_required`, без настройки — `writes_disabled`.
+- **Задания.** `moodle_assign_submit` загружает локальный файл в draft-зону
+  (`repository_ajax.php?action=upload`) и отправляет `savesubmission` (при
+  необходимости — финальную кнопку `action=submit`). Нужны
+  `MOODLE_MCP_ALLOW_WRITES=1` и `confirm=true`; принимается один локальный
+  файл до 25 МБ и не больше лимита задания; путь разрешён только внутри
+  `MOODLE_MCP_UPLOAD_DIR` (по умолчанию `<state-dir>/files`), symlink-выход за
+  корень и подмена файла отклоняются.
 - **Один тест за раз.** Write-действия по одному `cmid` сериализуются: второй
   параллельный `start`/`submit`/`finish` получает `quiz_busy`.
 - **Неподдерживаемые вопросы.** `essay`, drag&drop и другие неизвестные типы
@@ -57,11 +65,12 @@ internal/vault          расшифровка пароля и сессии из
 
 ## 3. Инструменты
 
-Все инструменты чтения помечены `readOnlyHint: true`. Write-инструменты теста
-(`moodle_quiz_start`, `moodle_quiz_submit`, `moodle_quiz_finish`) помечены
-`readOnlyHint: false`, выключены без `MOODLE_MCP_ALLOW_WRITES=1` и требуют
-`confirm=true`. Ответы структурированные (`structuredContent`) и дублируются
-текстом JSON для клиентов без поддержки structured output.
+Все инструменты чтения помечены `readOnlyHint: true`. Write-инструменты
+(`moodle_quiz_start`, `moodle_quiz_submit`, `moodle_quiz_finish`,
+`moodle_assign_submit`) помечены `readOnlyHint: false`, выключены без
+`MOODLE_MCP_ALLOW_WRITES=1` и требуют `confirm=true`. Ответы
+структурированные (`structuredContent`) и дублируются текстом JSON для
+клиентов без поддержки structured output.
 
 | Инструмент | Аргументы | Что возвращает |
 | --- | --- | --- |
@@ -80,6 +89,7 @@ internal/vault          расшифровка пароля и сессии из
 | `moodle_quiz_finish` | `cmid`, `attempt_id`, `confirm` | `status`, `grade`, `feedback`, `review_allowed`, результаты по вопросам |
 | `moodle_quiz_review` | `cmid`, `attempt_id` | разбор попытки: ответы, правильные ответы, баллы, отметки; `review_closed`, если просмотр закрыт |
 | `moodle_quiz_image` | `cmid`, `attempt_id`, `slot`, `index` | рисунок вопроса как image content или `path` в `StateDir/images`, `mime_type`, `size` |
+| `moodle_assign_submit` | `cmid`, `file_path`, `confirm` | загрузка локального файла в draft задания и отправка: `cmid`, `file_name`, `size`, `status`, `submitted` |
 
 Типы модулей в `kind`: `page`, `resource`, `folder`, `book`, `url`, `lesson`,
 `assign`, `quiz`, `workshop`.
@@ -105,6 +115,13 @@ internal/vault          расшифровка пароля и сессии из
   тот же allowlist, что `moodle_file_get` (хост Moodle и `do.ssau.ru`, не больше
   25 МБ). Небольшие PNG/JPEG/GIF/WebP возвращаются как image content, остальные —
   путём в `<state-dir>/images`.
+- `moodle_assign_submit` открывает `view.php?id=<cmid>&action=editsubmission`,
+  берёт draft `itemid`, `client_id`, `ctx_id`, `sesskey` и `maxbytes` из формы и
+  `form_filemanager`, загружает файл `repo_upload_file` в
+  `repository_ajax.php?action=upload`, затем отправляет форму
+  `action=savesubmission` (и `action=submit`, если Moodle оставил черновик с
+  кнопкой финальной отправки). Возвращает `submitted=true` и `status=submitted`
+  только если итоговая страница в состоянии «Отправлено для оценивания».
 
 ## 4. Ресурсы
 
@@ -145,16 +162,17 @@ internal/vault          расшифровка пароля и сессии из
 | `MOODLE_MCP_DB` | — | SQLite с аккаунтом Moodle; открывается только на чтение |
 | `MOODLE_MCP_SECRET_KEY_FILE` | — | ключ vault для расшифровки пароля и сессии из базы |
 | `MOODLE_MCP_RECORDINGS_DIR` | `recordings` | каталог записей, слайдов и конспектов |
+| `MOODLE_MCP_UPLOAD_DIR` | `<state-dir>/files` | единственный каталог, из которого `moodle_assign_submit` читает локальные файлы |
 | `MOODLE_MCP_LOGIN` | — | логин Moodle, если не берём из базы |
 | `MOODLE_MCP_PASSWORD` | — | пароль Moodle; задавать вместе с логином |
 | `MOODLE_MCP_TIMEOUT` | `40s` | deadline операции; `40s` или `40`; максимум 30 минут |
 | `MOODLE_MCP_BEARER_TOKEN` | — | токен HTTP-транспорта; обязателен вне loopback |
-| `MOODLE_MCP_ALLOW_WRITES` | `0` | `1` разрешает `moodle_quiz_start/submit/finish`; по умолчанию только чтение |
+| `MOODLE_MCP_ALLOW_WRITES` | `0` | `1` разрешает `moodle_quiz_start/submit/finish` и `moodle_assign_submit`; по умолчанию только чтение |
 
 Секреты в репозиторий не кладём. JSON-конфиг с паролем должен иметь права
 `0600`, иначе сервер откажется стартовать. Поля файла: `base_url`, `state_dir`,
-`db`, `secret_key_file`, `recordings_dir`, `login`, `password`, `timeout`,
-`allow_writes`.
+`db`, `secret_key_file`, `upload_dir`, `recordings_dir`, `login`, `password`,
+`timeout`, `allow_writes`.
 
 ## 7. Запуск
 
@@ -302,6 +320,11 @@ npx -y @modelcontextprotocol/inspector --cli --protocol-era modern --method tool
 - **Блокировка теста.** Write-действия по одному `cmid` не идут параллельно:
   второй вызов получает `quiz_busy`. Автоматических стартов из сроков или
   курсов нет.
+- **Сдача задания.** `moodle_assign_submit` читает только обычный файл внутри
+  `MOODLE_MCP_UPLOAD_DIR` (по умолчанию `<state-dir>/files`, до 25 МБ и лимита
+  Moodle), проверяет его через `os.Root` без symlink-выхода за корень, не
+  логирует содержимое и отправляет форму только после `MOODLE_MCP_ALLOW_WRITES=1`
+  и `confirm=true`.
 - **Неподдерживаемые вопросы.** `essay`, drag&drop и другие неизвестные типы
   отклоняются до отправки, чтобы не потерять ответы и не сломать попытку.
 - **Секреты.** Пароль и куки не возвращаются и не логируются. `session.json`
@@ -335,8 +358,9 @@ ID курсов и модулей привязаны к текущему сем�
 - stdio запускает `bin/mcp` как дочерний процесс;
 - HTTP подключается к `/mcp` и добавляет Bearer;
 - проверяет минимальный read-only набор инвариантов: 8 инструментов, 3 промпта,
-  ресурсы и шаблоны. После T7 у сервера 15 инструментов и 4 промпта, но
-  write-инструменты теста в обязательный read-only набор evals не входят;
+  ресурсы и шаблоны. После T7 у сервера 16 инструментов и 4 промпта, но
+  write-инструменты (тесты и сдача задания) в обязательный read-only набор evals
+  не входят;
 - считает `passed/total`, `tool_calls`, `resource_reads`, `steps`,
   latency p50/p95/total, `output_bytes` и `est_tokens` (4 байта на токен);
 - пишет JSON-отчёт, не сохраняя сырые ответы Moodle.
@@ -383,6 +407,11 @@ HTTP:
   требует `confirm=true`, сериализуется по `cmid` и не поддерживает неизвестные
   типы вопросов. Автоматического решения тестов нет: модель должна сама
   прочитать материалы и заполнить ответы.
+- **Сдача заданий.** `moodle_assign_submit` поддерживает один локальный файл на
+  вызов и формы `savesubmission`/`submit`; задания с онлайн-текстом, групповые
+  и нестандартные плагины отправки отклоняются. Файл читается только из
+  `MOODLE_MCP_UPLOAD_DIR`; на медленном канале крупный файл может не уложиться
+  в общий HTTP-таймаут 40 с.
 - **Один аккаунт.** Берётся первый Moodle-аккаунт из базы; переключения между
   студентами в одном процессе нет.
 - **Кэш.** Структура и поиск могут отставать до 10 минут, материал — до суток.

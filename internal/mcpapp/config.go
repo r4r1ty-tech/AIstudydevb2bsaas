@@ -38,6 +38,7 @@ type Config struct {
 	SessionFile   string        // StateDir/session.json
 	DBPath        string        // MOODLE_MCP_DB, необязательно
 	SecretKeyFile string        // MOODLE_MCP_SECRET_KEY_FILE, необязательно
+	UploadDir     string        // MOODLE_MCP_UPLOAD_DIR, по умолчанию StateDir/files
 	RecordingsDir string        // MOODLE_MCP_RECORDINGS_DIR, по умолчанию recordings
 	Login         string        // MOODLE_MCP_LOGIN, необязательно
 	Password      string        // MOODLE_MCP_PASSWORD, необязательно
@@ -61,6 +62,7 @@ func LoadConfig() (Config, error) {
 		StateDir:      expandHome(envOr("MOODLE_MCP_STATE_DIR", filepath.Join(home, DefaultStateDirName)), home),
 		DBPath:        expandHome(strings.TrimSpace(os.Getenv("MOODLE_MCP_DB")), home),
 		SecretKeyFile: expandHome(strings.TrimSpace(os.Getenv("MOODLE_MCP_SECRET_KEY_FILE")), home),
+		UploadDir:     expandHome(strings.TrimSpace(os.Getenv("MOODLE_MCP_UPLOAD_DIR")), home),
 		RecordingsDir: expandHome(envOr("MOODLE_MCP_RECORDINGS_DIR", DefaultRecordingsDir), home),
 		Login:         strings.TrimSpace(os.Getenv("MOODLE_MCP_LOGIN")),
 		// Пароль не обрезаем: пробелы могут быть его частью.
@@ -140,6 +142,13 @@ func LoadConfigFile(path string) (Config, error) {
 			cfg.SecretKeyFile = fc.SecretKeyFile
 		}
 	}
+	if fc.UploadDir != "" {
+		if herr == nil {
+			cfg.UploadDir = expandHome(fc.UploadDir, home)
+		} else {
+			cfg.UploadDir = fc.UploadDir
+		}
+	}
 	if fc.RecordingsDir != "" {
 		cfg.SetRecordingsDir(fc.RecordingsDir)
 	}
@@ -177,6 +186,7 @@ type fileConfig struct {
 	StateDir      string `json:"state_dir"`
 	DBPath        string `json:"db"`
 	SecretKeyFile string `json:"secret_key_file"`
+	UploadDir     string `json:"upload_dir"`
 	RecordingsDir string `json:"recordings_dir"`
 	Login         string `json:"login"`
 	Password      string `json:"password"`

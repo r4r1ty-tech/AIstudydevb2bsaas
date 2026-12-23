@@ -154,7 +154,7 @@ func execute(ctx context.Context, cfg runConfig, tf *taskFile) (*report, error) 
 func (r *runner) connect(ctx context.Context) error {
 	client := mcp.NewClient(&mcp.Implementation{
 		Name:    "ssau-mcpeval",
-		Version: "0.1.0",
+		Version: "0.2.0",
 	}, nil)
 
 	var transport mcp.Transport

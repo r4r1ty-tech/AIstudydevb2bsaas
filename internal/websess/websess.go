@@ -298,8 +298,14 @@ func formForLog(req *http.Request) string {
 			if err != nil {
 				break
 			}
-			v, _ := io.ReadAll(io.LimitReader(part, 4096))
 			k := part.FormName()
+			if part.FileName() != "" {
+				// Файлы (например, repo_upload_file задания) в лог не читаем:
+				// там может быть произвольный пользовательский документ.
+				parts = append(parts, k+"=<file>")
+				continue
+			}
+			v, _ := io.ReadAll(io.LimitReader(part, 4096))
 			val := string(v)
 			if secretKey(k) || quizAnswerField(k) {
 				val = "***"

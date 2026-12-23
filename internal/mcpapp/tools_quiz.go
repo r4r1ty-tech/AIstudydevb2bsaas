@@ -319,7 +319,7 @@ func startQuiz(ctx context.Context, sess *Session, guard *quizGuard, in QuizStar
 	if in.CMID <= 0 {
 		return QuizPageOutput{}, toolFailure("bad_input", "укажите cmid теста", nil)
 	}
-	if err := requireQuizWrite(sess, in.Confirm); err != nil {
+	if err := requireWrite(sess, in.Confirm); err != nil {
 		return QuizPageOutput{}, err
 	}
 	release, err := guard.acquire(in.CMID, "start")
@@ -378,8 +378,8 @@ func ensureAttemptPage(page *moodle.AttemptPage) error {
 	return nil
 }
 
-// requireQuizWrite проверяет разрешение на запись и явное подтверждение.
-func requireQuizWrite(sess *Session, confirm bool) error {
+// requireWrite проверяет разрешение на запись и явное подтверждение.
+func requireWrite(sess *Session, confirm bool) error {
 	if !sess.cfg.AllowWrites {
 		return toolFailure("writes_disabled", "включите MOODLE_MCP_ALLOW_WRITES=1 и перезапустите сервер", ErrWritesDisabled)
 	}
@@ -430,7 +430,7 @@ func submitQuiz(ctx context.Context, sess *Session, guard *quizGuard, in QuizSub
 	if err := validateQuizRefs(in.CMID, in.AttemptID, in.Page); err != nil {
 		return QuizPageOutput{}, err
 	}
-	if err := requireQuizWrite(sess, in.Confirm); err != nil {
+	if err := requireWrite(sess, in.Confirm); err != nil {
 		return QuizPageOutput{}, err
 	}
 	release, err := guard.acquire(in.CMID, "submit")
@@ -668,7 +668,7 @@ func finishQuiz(ctx context.Context, sess *Session, guard *quizGuard, in QuizFin
 	if err := validateQuizRefs(in.CMID, in.AttemptID, 0); err != nil {
 		return moodle.QuizResult{}, err
 	}
-	if err := requireQuizWrite(sess, in.Confirm); err != nil {
+	if err := requireWrite(sess, in.Confirm); err != nil {
 		return moodle.QuizResult{}, err
 	}
 	release, err := guard.acquire(in.CMID, "finish")
